@@ -7,7 +7,8 @@ taking the assistant's word for it.
 ![RP2040 board placed and routed by CopperIO](docs/rp2040.jpg)
 
 *The board in [examples/rp2040.json](examples/rp2040.json): 40 parts on two layers, placed and routed by CopperIO, with
-no errors in KiCad's own design rule check. It has not been built.*
+no errors in KiCad's design rule check or CopperIO's own. `check` still warns about its USB pair (uneven lengths, gaps in
+the ground below) and about silkscreen close to pads. It has not been built.*
 
 ## What it does
 
@@ -39,10 +40,12 @@ A clean report means those checks passed. It does not mean the board works: look
 
 ## Measured
 
-- [Fault benchmark](benchmark/RESULTS.md): known mistakes put into a working board, next to what KiCad finds alone.
+- [Fault benchmark](benchmark/RESULTS.md): mistakes put into working boards. On 25 the checks had not seen, CopperIO
+  caught 13 at first and KiCad alone 8.
+- [False alarms](benchmark/REAL_BOARDS.md): what the checks said about boards other people published.
 - [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed and routed again.
 
-Both can be run from this repository, and both show where CopperIO falls short.
+These also show where CopperIO falls short.
 
 ## Install
 
