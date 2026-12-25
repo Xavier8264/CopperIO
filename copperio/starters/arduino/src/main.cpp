@@ -15,7 +15,7 @@ void setup() {
     delay(300);
     digitalWrite(led->pin, !led->active_high);
   }
-#ifdef BOARD_I2C
+#if defined(BOARD_I2C) && !defined(EMULATED)
   for (uint8_t address = 8; address < 120; address++) {
     BOARD_I2C.beginTransmission(address);
     if (BOARD_I2C.endTransmission() == 0) {

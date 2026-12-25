@@ -85,10 +85,12 @@ def espressif(hw, build, seconds, inputs, folder):
         data = (build / f"{part}.bin").read_bytes()
         flash[at:at + len(data)] = data
     (folder / "flash.bin").write_bytes(flash)
-    text, _ = capture([program, "-nographic", "-machine", mcu, "-drive", "file=flash.bin,if=mtd,format=raw"], seconds + 6, folder)
+    text, _ = capture([program, "-nographic", "-machine", mcu, "-icount", "3",
+                       "-drive", "file=flash.bin,if=mtd,format=raw"], seconds + 6, folder)
     serial = re.split(r"entry 0x\w+\r?\n", text)[-1]
     return re.sub(r"qemu-system.*", "", serial), [], [
-        "This emulator does not show pins, and unpressed buttons with a pull-up read as pressed", *(["press was not applied"] if any(
+        "This emulator does not show pins and reads unpressed buttons with a pull-up as pressed",
+        *(["press was not applied"] if any(
             i["from"] < i["to"] for i in inputs) else [])]
 
 

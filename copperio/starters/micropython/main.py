@@ -1,7 +1,7 @@
 import time
 
 import hardware
-from machine import I2C, Pin
+from machine import Pin, SoftI2C
 
 print("self-test")
 for part, pin, active_high in hardware.LEDS:
@@ -11,7 +11,7 @@ for part, pin, active_high in hardware.LEDS:
     led.value(not active_high)
 if hardware.I2C:
     sda, scl = hardware.I2C
-    for address in I2C(hardware.I2C_BLOCK, sda=Pin(sda), scl=Pin(scl)).scan():
+    for address in SoftI2C(scl=Pin(scl), sda=Pin(sda)).scan():
         print("I2C", hex(address))
 buttons = [(part, Pin(pin, Pin.IN, None if active_high else Pin.PULL_UP), active_high)
            for part, pin, active_high in hardware.BUTTONS]

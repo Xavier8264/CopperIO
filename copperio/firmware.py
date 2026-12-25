@@ -108,10 +108,11 @@ def find_chip(parts, ref=None):
     return max(found, key=lambda c: c["pins"])
 
 
-def pio(*args, timeout=1800, check=False):
+def pio(*args, timeout=1800, check=False, protocol=None):
     try:
         done = subprocess.run([sys.executable, "-m", "platformio", *map(str, args)], capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
+                              timeout=timeout, stdin=subprocess.DEVNULL,
+                              env=os.environ | ({"PLATFORMIO_UPLOAD_PROTOCOL": protocol} if protocol else {}))
     except subprocess.TimeoutExpired as late:
         raise RuntimeError(f"PlatformIO took over {timeout} s; the first build downloads its compiler, try again") from late
     if "No module named platformio" in done.stderr:
@@ -344,9 +345,6 @@ def python_header(hw, say):
     buses = hw["buses"]
     pair = f"({buses['sda']['name']}_PIN, {buses['scl']['name']}_PIN)" if {"sda", "scl"} <= buses.keys() else None
     out.append(f"I2C = {pair}")
-    if not circuit:
-        block = buses["sda"]["port"] % 4 // 2 if pair and hw["chip"]["family"] == "rp2" else 1 if pair and hw["chip"]["family"] == "stm32" else 0
-        out.append(f"I2C_BLOCK = {block}")
     return "\n".join([*out, ""])
 
 
@@ -370,6 +368,11 @@ def esphome_yaml(hw, say):
     return "\n".join(out)
 
 
+def emulated(hw):
+    """Whether run_firmware can run this chip and framework."""
+    return backend(hw["chip"]["mcu"]) and hw["framework"] in ("arduino", *["espidf"] * (hw["chip"]["family"] == "esp"))
+
+
 def write_board(folder, hw):
     """The files that follow the board, rewritten every time."""
     def say(port):
@@ -378,7 +381,7 @@ def write_board(folder, hw):
     framework, chip = hw["framework"], hw["chip"]
     ini = ["[env:board]", f"platform = {chip['platform']}", f"board = {chip['board']}", f"framework = {framework}",
            "monitor_speed = 115200", *(["board_build.core = earlephilhower"] if chip["family"] == "rp2" else []), *options(hw), ""]
-    if framework == "arduino" and backend(chip["mcu"]):
+    if emulated(hw):
         ini += ["[env:emulator]", "extends = env:board", "build_flags = ${env:board.build_flags} -DEMULATED",
                 *(["board_build.flash_mode = dio"] if chip["family"] == "esp" else []), ""]
     files = {
@@ -433,7 +436,7 @@ def make_firmware(project: str, framework: str | None = None, chip: str | None =
 
     The pin file (include/hardware.h, hardware.py, app.overlay or the .yaml) names every wired pin after its net and is
     rewritten each time; run this again when the board changes. The program beside it is written once, as a self-test
-    that lights each LED, scans I2C and reports buttons, and is yours to change. Pins the code uses are checked against
+    that lights each LED, scans I2C (not when emulated) and reports buttons, and is yours to change. Pins the code uses are checked against
     the board.
     framework: arduino (default), espidf, zephyr, micropython, circuitpython or esphome. Changing it starts afresh and
     keeps the old project as firmware-<framework>. chip: which part, when there are several processors.
@@ -543,14 +546,14 @@ def build_firmware(project: str, emulator: bool = False) -> dict:
 
 
 def run_firmware(project: str, seconds: float = 5, press: dict | None = None) -> dict:
-    """Build the firmware and run it on an emulated chip: ATmega, ESP32, ESP32-C3, RP2040, STM32F1 and STM32F4, with
-    Arduino. Gives the text it prints and when each LED changes. Only the processor is emulated: sensors and other parts
+    """Build the firmware and run it on an emulated chip: ATmega, ESP32, ESP32-C3, RP2040, STM32F1 and STM32F4 with
+    Arduino, and the ESP32s with ESP-IDF. Gives the text it prints and when each LED changes. Only the processor is emulated: sensors and other parts
     on the board do not answer.
     press: {"SW1": [from, to]} holds a button between those seconds."""
     folder, hw = opened(project)
-    if not backend(hw["chip"]["mcu"]) or hw["framework"] != "arduino":
+    if not emulated(hw):
         raise ValueError(f"CopperIO cannot emulate {hw['framework']} firmware on the {hw['chip']['mcu']}. It runs Arduino firmware "
-                         "for ATmega, ESP32, ESP32-C3, RP2040, STM32F1 and STM32F4")
+                         "for ATmega, ESP32, ESP32-C3, RP2040, STM32F1 and STM32F4, and ESP-IDF on those two ESP32s")
     built = build_firmware(project, emulator=True)
     if any(f["code"] in ("firmware_compile", "firmware_build") for f in built["findings"]):
         return built
@@ -567,9 +570,7 @@ def flash_firmware(project: str, port: str | None = None, protocol: str | None =
     listen: seconds of serial output to return."""
     folder, _ = opened(project)
     env = environment(folder, "board")
-    if protocol:
-        os.environ["PLATFORMIO_UPLOAD_PROTOCOL"] = protocol
-    done = pio("run", "-d", folder, "-e", env, "-t", "upload", *(["--upload-port", port] if port else []))
+    done = pio("run", "-d", folder, "-e", env, "-t", "upload", *(["--upload-port", port] if port else []), protocol=protocol)
     if done.returncode:
         return {"findings": [finding("error", "firmware_upload", (done.stdout + done.stderr).strip()[-1500:])]}
     import serial
