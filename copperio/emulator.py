@@ -27,7 +27,7 @@ def package(name):
 # Windows can only interrupt every program of a console at once, so this runs the emulator in a console of its own.
 WINDOWS = """import os, signal, subprocess, sys
 signal.signal(signal.SIGINT, signal.SIG_IGN)
-running = subprocess.Popen(sys.argv[2:])
+running = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stdout)
 try:
     running.wait(float(sys.argv[1]))
 except subprocess.TimeoutExpired:
