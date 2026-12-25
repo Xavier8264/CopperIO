@@ -65,7 +65,8 @@ def _(board):
 @copper("Buried via the factory does not make as standard", ANY, "GND")
 def _(board):
     via = faults.via(board)
-    via.SetViaType(pcbnew.VIATYPE_BLIND_BURIED)
+    kinds = vars(pcbnew)
+    via.SetViaType(kinds.get("VIATYPE_BURIED", kinds.get("VIATYPE_BLIND_BURIED")))
     via.SetLayerPair(pcbnew.In1_Cu, pcbnew.In2_Cu)
 
 
