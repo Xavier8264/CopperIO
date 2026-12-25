@@ -71,6 +71,7 @@ def avr(hw, build, seconds, inputs, folder):
     for pin in (p for p in hw["pins"] if p["role"] == "led"):
         letter, bit = port(pin["port"])
         command += ["-at", f"{pin['part']}=trace@0x{0x22 + 3 * letter:x}/0x{1 << bit:x}"]
+    command += ["-at", f"serial=ioirq@uar{int('u' in hw['chip']['mcu'])}/1"]
     rows = ["$timescale 1ns $end", "$scope module logic $end"]
     marks = [chr(33 + i) for i in range(len(inputs))]
     rows += [f"$var wire 1 {m} iog{i['port'][1]}_{port(i['port'])[1]} $end" for m, i in zip(marks, inputs)]
@@ -80,11 +81,9 @@ def avr(hw, build, seconds, inputs, folder):
     rows += [f"#{max(t, 1000)}\n{int(level)}{m}" for t, level, m in events]
     (folder / "in.vcd").write_text("\n".join(rows) + "\n")
     command += ["-i", "in.vcd"] * bool(inputs) + ["-o", "out.vcd", build / "firmware.elf"]
-    text, _ = capture(command, seconds, folder)
-    # simavr shows line ends as dots, and colours what the chip prints except on Windows.
-    serial = "".join((green or plain).removesuffix("..") + "\n" for green, plain in re.findall(
-        r"^(?:\x1b\[32m(.*?)\x1b\[0m|([^\x1b\n]*\.))$", text, re.M))
+    capture(command, seconds, folder)
     trace = (folder / "out.vcd").read_text() if (folder / "out.vcd").exists() else ""
+    serial = "".join(chr(int(byte, 2)) for byte in re.findall(r"^b([01]+) ", trace, re.M))
     names = dict(re.findall(r"\$var wire +1 (\S) (\S+)", trace))
     levels, now = [], 0
     for line in trace.splitlines():
