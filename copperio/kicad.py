@@ -147,9 +147,12 @@ class Project:
             name = str(child(net, "name")[1])
             for node in children(net, "node"):
                 ref, pin = str(child(node, "ref")[1]), str(child(node, "pin")[1])
+                function = str(child(node, "pinfunction", [0, ""])[1])
+                if MAJOR != "9":
+                    function = function.removesuffix(f"_{pin}")
                 if ref in parts:
                     parts[ref]["pins"][pin] = {
-                        "net": name, "name": str(child(node, "pinfunction", [0, ""])[1]),
+                        "net": name, "name": function,
                         "type": str(child(node, "pintype", [0, ""])[1])}
         return parts
 

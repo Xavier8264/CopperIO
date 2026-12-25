@@ -1,0 +1,541 @@
+{
+ "parts": {
+  "J1": {
+   "symbol": "Connector:USB_C_Receptacle_USB2.0_16P",
+   "footprint": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12",
+   "value": "USB-C",
+   "lcsc": "C165948",
+   "block": "USB and power"
+  },
+  "R1": {
+   "symbol": "Device:R",
+   "value": "5.1k",
+   "footprint": "0402",
+   "lcsc": "C25905",
+   "near": "J1.CC1",
+   "block": "USB and power"
+  },
+  "R2": {
+   "symbol": "Device:R",
+   "value": "5.1k",
+   "footprint": "0402",
+   "lcsc": "C25905",
+   "near": "J1.CC2",
+   "block": "USB and power"
+  },
+  "U3": {
+   "symbol": "Power_Protection:USBLC6-2SC6",
+   "footprint": "Package_TO_SOT_SMD:SOT-23-6",
+   "lcsc": "C2827654",
+   "near": "J1.D+",
+   "block": "USB and power"
+  },
+  "U2": {
+   "symbol": "Regulator_Linear:AP2112K-3.3",
+   "footprint": "Package_TO_SOT_SMD:SOT-23-5",
+   "lcsc": "C51118",
+   "block": "USB and power"
+  },
+  "C1": {
+   "symbol": "Device:C",
+   "value": "10uF",
+   "footprint": "0805",
+   "lcsc": "C15850",
+   "near": "U2.VIN",
+   "block": "USB and power"
+  },
+  "C2": {
+   "symbol": "Device:C",
+   "value": "10uF",
+   "footprint": "0805",
+   "lcsc": "C15850",
+   "near": "U2.VOUT",
+   "block": "USB and power"
+  },
+  "U1": {
+   "symbol": "MCU_RaspberryPi:RP2040",
+   "lcsc": "C2040",
+   "block": "Controller"
+  },
+  "R3": {
+   "symbol": "Device:R",
+   "value": "27",
+   "footprint": "0402",
+   "lcsc": "C25100",
+   "near": "U1.USB_DP",
+   "block": "Controller"
+  },
+  "R4": {
+   "symbol": "Device:R",
+   "value": "27",
+   "footprint": "0402",
+   "lcsc": "C25100",
+   "near": "U1.USB_DM",
+   "block": "Controller"
+  },
+  "C3": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.1",
+   "block": "Controller"
+  },
+  "C4": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.10",
+   "block": "Controller"
+  },
+  "C5": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.22",
+   "block": "Controller"
+  },
+  "C6": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.33",
+   "block": "Controller"
+  },
+  "C7": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.42",
+   "block": "Controller"
+  },
+  "C8": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.49",
+   "block": "Controller"
+  },
+  "C9": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.43",
+   "block": "Controller"
+  },
+  "C10": {
+   "symbol": "Device:C",
+   "value": "1uF",
+   "footprint": "0402",
+   "lcsc": "C52923",
+   "near": "U1.VREG_VIN",
+   "block": "Controller"
+  },
+  "C11": {
+   "symbol": "Device:C",
+   "value": "1uF",
+   "footprint": "0402",
+   "lcsc": "C52923",
+   "near": "U1.VREG_VOUT",
+   "block": "Controller"
+  },
+  "C12": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.23",
+   "block": "Controller"
+  },
+  "C13": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U1.50",
+   "block": "Controller"
+  },
+  "Y1": {
+   "symbol": "Device:Crystal_GND24",
+   "value": "12MHz",
+   "footprint": "Crystal:Crystal_SMD_Abracon_ABM8G-4Pin_3.2x2.5mm",
+   "lcsc": "C20625731",
+   "near": "U1.XIN",
+   "block": "Controller"
+  },
+  "C14": {
+   "symbol": "Device:C",
+   "value": "15pF",
+   "footprint": "0402",
+   "lcsc": "C1548",
+   "near": "Y1.1",
+   "block": "Controller"
+  },
+  "C15": {
+   "symbol": "Device:C",
+   "value": "15pF",
+   "footprint": "0402",
+   "lcsc": "C1548",
+   "near": "Y1.3",
+   "block": "Controller"
+  },
+  "R5": {
+   "symbol": "Device:R",
+   "value": "1k",
+   "footprint": "0402",
+   "lcsc": "C11702",
+   "near": "U1.XOUT",
+   "block": "Controller"
+  },
+  "U4": {
+   "symbol": "Memory_Flash:W25Q32JVSS",
+   "lcsc": "C179173",
+   "near": "U1.QSPI_SCLK",
+   "block": "Flash and boot"
+  },
+  "C16": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U4.VCC",
+   "block": "Flash and boot"
+  },
+  "R6": {
+   "symbol": "Device:R",
+   "value": "1k",
+   "footprint": "0402",
+   "lcsc": "C11702",
+   "near": "U4.1",
+   "block": "Flash and boot"
+  },
+  "R7": {
+   "symbol": "Device:R",
+   "value": "10k",
+   "footprint": "0402",
+   "lcsc": "C25744",
+   "near": "U1.RUN",
+   "block": "Flash and boot"
+  },
+  "SW1": {
+   "symbol": "Switch:SW_Push",
+   "value": "BOOT",
+   "footprint": "Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A",
+   "lcsc": "C318884",
+   "block": "Flash and boot"
+  },
+  "SW2": {
+   "symbol": "Switch:SW_Push",
+   "value": "RESET",
+   "footprint": "Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A",
+   "lcsc": "C318884",
+   "block": "Flash and boot"
+  },
+  "U5": {
+   "symbol": "Sensor_Humidity:SHT4x",
+   "value": "SHT40-AD1B",
+   "lcsc": "C2848306",
+   "block": "Sensor and connectors"
+  },
+  "C17": {
+   "symbol": "Device:C",
+   "value": "100nF",
+   "footprint": "0402",
+   "lcsc": "C1525",
+   "near": "U5.VDD",
+   "block": "Sensor and connectors"
+  },
+  "R8": {
+   "symbol": "Device:R",
+   "value": "4.7k",
+   "footprint": "0402",
+   "lcsc": "C25900",
+   "near": "U5.SDA",
+   "block": "Sensor and connectors"
+  },
+  "R9": {
+   "symbol": "Device:R",
+   "value": "4.7k",
+   "footprint": "0402",
+   "lcsc": "C25900",
+   "near": "U5.SCL",
+   "block": "Sensor and connectors"
+  },
+  "J2": {
+   "symbol": "Connector_Generic:Conn_01x04",
+   "value": "Qwiic",
+   "footprint": "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal",
+   "lcsc": "C160404",
+   "block": "Sensor and connectors"
+  },
+  "J3": {
+   "symbol": "Connector_Generic:Conn_01x03",
+   "value": "SWD",
+   "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical",
+   "lcsc": "C49569626",
+   "block": "Sensor and connectors"
+  },
+  "J4": {
+   "symbol": "Connector_Generic:Conn_01x08",
+   "value": "GPIO",
+   "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical",
+   "lcsc": "C49569631",
+   "block": "Sensor and connectors"
+  },
+  "R10": {
+   "symbol": "Device:R",
+   "value": "1k",
+   "footprint": "0402",
+   "lcsc": "C11702",
+   "near": "D1.A",
+   "block": "Sensor and connectors"
+  },
+  "D1": {
+   "symbol": "Device:LED",
+   "value": "GREEN",
+   "footprint": "0603",
+   "lcsc": "C965804",
+   "block": "Sensor and connectors"
+  }
+ },
+ "nets": {
+  "VBUS": [
+   "J1.VBUS",
+   "U3.VBUS",
+   "U2.VIN",
+   "U2.EN",
+   "C1.1"
+  ],
+  "+3V3": [
+   "U2.VOUT",
+   "C2.1",
+   "U1.IOVDD",
+   "U1.USB_VDD",
+   "U1.ADC_AVDD",
+   "U1.VREG_VIN",
+   "C3.1",
+   "C4.1",
+   "C5.1",
+   "C6.1",
+   "C7.1",
+   "C8.1",
+   "C9.1",
+   "C10.1",
+   "U4.VCC",
+   "C16.1",
+   "R7.1",
+   "U5.VDD",
+   "C17.1",
+   "R8.1",
+   "R9.1",
+   "J2.2",
+   "J4.2"
+  ],
+  "+1V1": [
+   "U1.VREG_VOUT",
+   "U1.DVDD",
+   "C11.1",
+   "C12.1",
+   "C13.1"
+  ],
+  "GND": [
+   "J1.GND",
+   "J1.SHIELD",
+   "R1.2",
+   "R2.2",
+   "U3.GND",
+   "U2.GND",
+   "C1.2",
+   "C2.2",
+   "U1.GND",
+   "U1.TESTEN",
+   "C3.2",
+   "C4.2",
+   "C5.2",
+   "C6.2",
+   "C7.2",
+   "C8.2",
+   "C9.2",
+   "C10.2",
+   "C11.2",
+   "C12.2",
+   "C13.2",
+   "C14.2",
+   "C15.2",
+   "C16.2",
+   "C17.2",
+   "Y1.2",
+   "Y1.4",
+   "U4.GND",
+   "SW1.2",
+   "SW2.2",
+   "U5.VSS",
+   "J2.1",
+   "J3.2",
+   "J4.1",
+   "D1.K"
+  ],
+  "CC1": [
+   "J1.CC1",
+   "R1.1"
+  ],
+  "CC2": [
+   "J1.CC2",
+   "R2.1"
+  ],
+  "USB_D+": [
+   "J1.D+",
+   "U3.I/O2",
+   "R3.1"
+  ],
+  "USB_D-": [
+   "J1.D-",
+   "U3.I/O1",
+   "R4.1"
+  ],
+  "MCU_D+": [
+   "R3.2",
+   "U1.USB_DP"
+  ],
+  "MCU_D-": [
+   "R4.2",
+   "U1.USB_DM"
+  ],
+  "XIN": [
+   "U1.XIN",
+   "Y1.1",
+   "C14.1"
+  ],
+  "XOUT": [
+   "U1.XOUT",
+   "R5.1"
+  ],
+  "XTAL2": [
+   "R5.2",
+   "Y1.3",
+   "C15.1"
+  ],
+  "QSPI_SS": [
+   "U1.56",
+   "U4.1",
+   "R6.1"
+  ],
+  "QSPI_CLK": [
+   "U1.QSPI_SCLK",
+   "U4.6"
+  ],
+  "QSPI_D0": [
+   "U1.QSPI_SD0",
+   "U4.5"
+  ],
+  "QSPI_D1": [
+   "U1.QSPI_SD1",
+   "U4.2"
+  ],
+  "QSPI_D2": [
+   "U1.QSPI_SD2",
+   "U4.3"
+  ],
+  "QSPI_D3": [
+   "U1.QSPI_SD3",
+   "U4.7"
+  ],
+  "BOOT": [
+   "R6.2",
+   "SW1.1"
+  ],
+  "RUN": [
+   "U1.RUN",
+   "R7.2",
+   "SW2.1"
+  ],
+  "SDA": [
+   "U1.GPIO4",
+   "U5.SDA",
+   "R8.2",
+   "J2.3"
+  ],
+  "SCL": [
+   "U1.GPIO5",
+   "U5.SCL",
+   "R9.2",
+   "J2.4"
+  ],
+  "SWCLK": [
+   "U1.SWCLK",
+   "J3.1"
+  ],
+  "SWDIO": [
+   "U1.SWDIO",
+   "J3.3"
+  ],
+  "LED": [
+   "U1.GPIO25",
+   "R10.1"
+  ],
+  "LED_A": [
+   "R10.2",
+   "D1.A"
+  ],
+  "GPIO0": [
+   "U1.GPIO0",
+   "J4.3"
+  ],
+  "GPIO1": [
+   "U1.GPIO1",
+   "J4.4"
+  ],
+  "GPIO2": [
+   "U1.GPIO2",
+   "J4.5"
+  ],
+  "GPIO3": [
+   "U1.GPIO3",
+   "J4.6"
+  ],
+  "ADC0": [
+   "U1.38",
+   "J4.7"
+  ],
+  "ADC1": [
+   "U1.39",
+   "J4.8"
+  ]
+ },
+ "no_connect": [
+  "J1.SBU1",
+  "J1.SBU2",
+  "U2.NC",
+  "U1.8",
+  "U1.9",
+  "U1.11",
+  "U1.12",
+  "U1.13",
+  "U1.14",
+  "U1.15",
+  "U1.16",
+  "U1.17",
+  "U1.18",
+  "U1.27",
+  "U1.28",
+  "U1.29",
+  "U1.30",
+  "U1.31",
+  "U1.32",
+  "U1.34",
+  "U1.35",
+  "U1.36",
+  "U1.40",
+  "U1.41"
+ ],
+ "powered": [
+  "VBUS",
+  "GND"
+ ]
+}

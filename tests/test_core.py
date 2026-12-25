@@ -10,6 +10,7 @@ from copperio.layout import place
 from copperio.pairs import offset
 from copperio.router import route
 from copperio.schematic import schematic
+from copperio.server import run_tool
 from copperio.silkscreen import silkscreen
 from copperio.spec import spec
 
@@ -114,6 +115,21 @@ def test_a_step_with_errors_cannot_be_approved(tmp_path):
     schematic(project, SENSOR["parts"], SENSOR["nets"], powered=["VBUS", "GND"])
     result = steps.approve(project, "schematic")
     assert not result["approved"] and result["findings"]
+
+
+def test_autopilot_stops_at_an_error(tmp_path):
+    project = str(tmp_path / "x.kicad_pro")
+    steps.approve(project, "autopilot")
+    schematic(project, SENSOR["parts"], SENSOR["nets"], powered=["VBUS", "GND"])
+    with pytest.raises(PermissionError, match="has errors"):
+        steps.allow("place", project)
+    schematic(project, **SENSOR)
+    steps.allow("place", project)
+    assert steps.status(project)["steps"]["schematic"] == "approved"
+
+
+def test_tools_without_a_project_run():
+    assert run_tool("search_library", {"query": "AMS1117-3.3"})
 
 
 def test_pair_offset_keeps_its_distance_round_a_corner():

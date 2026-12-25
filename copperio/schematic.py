@@ -51,12 +51,13 @@ def resolve(names, library):
 def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | None = None,
               powered: list[str] | None = None, merge: bool = False) -> dict:
     """Draw the schematic and save it as KiCad's.
-    parts: {"U1": {"symbol": "Lib:Name", "value", "footprint": "Lib:Name" or "0402" for R, C, L and LED, "lcsc",
-    "mpn", "datasheet": url, "block": sheet area it belongs to, "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
+    parts: {"U1": {"symbol": "Lib:Name", "value", "footprint": "Lib:Name" or "0402" for R, C, L and LED
+    (the symbol's own when left out), "lcsc", "mpn", "datasheet": url, "block": sheet area it belongs to,
+    "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
     nets: {"GND": ["U1.GND", "C1.2"]}, pins by number or by name (a name takes every pin called that).
     no_connect: pins left open on purpose. powered: nets fed from off the board, ground included.
     merge: change the present schematic instead; a null part is removed, a net given replaces that net and its
-    pins leave any other. Returns pins that are still open."""
+    pins leave any other. Returns pins that are still open and parts without a footprint."""
     home = Project(project)
     home.dir.mkdir(parents=True, exist_ok=True)
     if merge:
@@ -69,13 +70,14 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
         no_connect = [n for n in unused if n.split(".")[0] not in gone] + (no_connect or [])
         powered = powered or re.findall(r'Flag" "([^"]*)"', home.sch.read_text(encoding="utf-8"))
         old_nets = {n: [p for p in ps if p.split(".")[0] not in gone] for n, ps in old_nets.items()}
-    symbols, library, facts = {}, {}, {}
+    symbols, library, facts, default = {}, {}, {}, {}
     for ref, part in parts.items():
         name = part["symbol"]
         if name not in symbols:
             node = symbol(name, project)
             symbols[name] = [node[0], Quoted(name), *node[2:]]
             facts[name] = {p[1]: p[2] for p in children(node, "property") if p[1] in ("Datasheet", "Description")}
+            default[name] = next((p[2] for p in children(node, "property") if p[1] == "Footprint"), "")
         library[ref] = {p["number"]: p | {"net": None} for p in pins(symbols[name])}
     wanted = {net: resolve(names or [], library) for net, names in nets.items()}
     if merge:
@@ -128,7 +130,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
                 if x + west + east > page:
                     x, y, row = left, y + row, 0
                 px, py = snap(x + west), snap(y + north)
-                place(ref, part["symbol"], unit, px, py, py - north + 6.35, full_footprint(ref, part.get("footprint", "")),
+                place(ref, part["symbol"], unit, px, py, py - north + 6.35,
+                      full_footprint(ref, part.get("footprint") or default[part["symbol"]]),
                       str(part.get("value") or part["symbol"].split(":")[1]),
                       facts[part["symbol"]] | {v: str(part[k]) for k, v in FIELDS.items() if part.get(k)},
                       part.get("dnp", False))
@@ -160,9 +163,12 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
              ["lib_symbols", *symbols.values()], *drawn, ["sheet_instances", ["path", Quoted("/"), ["page", Quoted("1")]]]]
     home.sch.write_text("(" + "\n".join(map(dump, sheet)) + ")\n", encoding="utf-8")
     library_table(home, "symbols", symbols)
+    if not home.pro.exists():
+        home.pro.write_text("{}", encoding="utf-8")
     lonely = [net for net, found in wanted.items() if len(found) == 1]
     return {"file": str(home.sch), "parts": len(parts), "nets": len(wanted), "open_pins": open_pins,
-            "single_pin_nets": lonely}
+            "single_pin_nets": lonely, "no_footprint": [r for r, p in parts.items() if not (
+                p.get("footprint") or default[p["symbol"]])]}
 
 
 TOOLS = [schematic]
