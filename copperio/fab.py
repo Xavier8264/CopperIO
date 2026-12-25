@@ -11,13 +11,12 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import pcbnew
 import pypdfium2
 from PIL import ImageOps
 
 from .checks import signed
 from .history import project_files, version_of
-from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, run, size_mm
+from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, pcbnew, run, size_mm
 
 ORDER = {
     "jlcpcb": {"site": "https://cart.jlcpcb.com/quote", "steps": [

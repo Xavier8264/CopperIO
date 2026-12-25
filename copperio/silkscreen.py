@@ -1,8 +1,7 @@
 """Printed words, labels and logos."""
-import pcbnew
 from svgelements import SVG, Path as SvgPath, Shape
 
-from .kicad import MM, Project, frame, outline, point
+from .kicad import MM, Project, frame, outline, pcbnew, point
 from .layout import tidy_labels
 
 GROUP = "copperio silkscreen"

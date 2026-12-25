@@ -9,7 +9,8 @@ description = "Headless PCB design and verification for AI assistants, built on 
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = ["mcp>=2", "numba", "numpy", "olefile", "pillow", "pypdf", "pypdfium2", "scipy", "svgelements"]
+dependencies = ["kicad-python>=0.9.3", "mcp>=2", "numba", "numpy", "olefile", "pillow", "pypdf", "pypdfium2", "scipy", "shapely>=2",
+                "svgelements"]
 
 [project.optional-dependencies]
 case = ["build123d"]

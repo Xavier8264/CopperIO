@@ -51,7 +51,7 @@ These also show where CopperIO falls short.
 
 ## Install
 
-You need KiCad 9 or 10 (KiCad 11 drops the Python interface CopperIO uses) and an assistant that speaks MCP, such as
+You need KiCad 9, 10 or 11 (11 is tested with its first release candidate) and an assistant that speaks MCP, such as
 Claude Code, Claude Desktop, Cursor or VS Code.
 
 **Linux**, using the system's Python so that it finds KiCad:
@@ -104,8 +104,8 @@ Every tool is also a command: `copperio check my-board`, `copperio route my-boar
 - The router suits boards of a few hundred pads. Dense ones can end with open connections, which it names with the reason.
 - Differential pairs run side by side but are not length matched; `check` reports the difference.
 - `search_parts` covers JLCPCB/LCSC, and Mouser with a `MOUSER_API_KEY`.
-- EAGLE and PADS imports need KiCad 10.
-- The tests run on Linux with KiCad 9 and 10 and on Windows. The Docker image has not been tried on a Mac, and of the
+- EAGLE and PADS imports need KiCad 10 or 11. On KiCad 11 an imported board can lose teardrops; the import says so.
+- The tests run on Linux with KiCad 9, 10 and 11 and on Windows. The Docker image has not been tried on a Mac, and of the
   chip emulators only the ATmega one was tried on Windows.
 - Nobody has built a board, printed a case or flashed a chip made with CopperIO yet.
 
@@ -113,4 +113,4 @@ CopperIO was inspired by [Cuprio](https://cuprio.dev), a hosted product. It is n
 
 ## License
 
-GPL-3.0-or-later, because it links KiCad's `pcbnew`.
+GPL-3.0-or-later, because it links KiCad's `pcbnew` on KiCad 9 and 10.

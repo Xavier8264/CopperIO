@@ -8,10 +8,8 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-import pcbnew
-
 from .evidence import squeeze, words
-from .kicad import MM, Project, Quoted, child, children, dump, parse, share
+from .kicad import MM, Project, Quoted, child, children, dump, parse, pcbnew, share
 
 CATALOG = "https://jlcsearch.tscircuit.com/api/search"
 SMD = {"R": "Resistor_SMD:R", "C": "Capacitor_SMD:C", "L": "Inductor_SMD:L", "LED": "LED_SMD:LED"}

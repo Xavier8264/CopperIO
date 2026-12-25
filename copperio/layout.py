@@ -4,10 +4,9 @@ import json
 import math
 
 import numpy as np
-import pcbnew
 
 from .kicad import (FABS, MM, Project, distance, fill_zones, frame, is_ground, library_table, nets_of, origin, outline,
-                    pins_named, point, polygons)
+                    pcbnew, pins_named, point, polygons)
 from .parts import footprint
 from .placer import anneal
 from .raster import Grid

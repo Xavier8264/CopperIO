@@ -1,8 +1,7 @@
 """Differential pairs: both tracks laid side by side along one centre line."""
 import numpy as np
-import pcbnew
 
-from .kicad import MM, distance
+from .kicad import MM, distance, pcbnew
 from .search import search
 
 

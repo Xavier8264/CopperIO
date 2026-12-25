@@ -2,11 +2,10 @@
 import math
 
 import numpy as np
-import pcbnew
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ..kicad import MM, finding, is_ground, origin
+from ..kicad import MM, finding, is_ground, origin, pcbnew
 from .circuit import Circuit
 from .electrical import last, rails, round3
 from .field import Cells, neighbours, solve, stack

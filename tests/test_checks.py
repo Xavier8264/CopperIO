@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from copperio import checks, circuit
-from copperio.kicad import Project
+from copperio.kicad import MAJOR, Project
 
 BOARD = Path(__file__).parent.parent / "benchmark/board"
 OFFLINE = ["erc", "drc", "fab", "circuit", "layout", "review"]
@@ -26,7 +26,10 @@ def codes(parts, spec=None):
 
 @pytest.fixture
 def board(tmp_path):
-    return Project(shutil.copytree(BOARD, tmp_path / "board"))
+    home = Project(shutil.copytree(BOARD, tmp_path / "board"))
+    for path in (home.sch, home.pcb) if MAJOR != "9" else ():  # newer libraries number the USB shield SH
+        path.write_text(path.read_text(encoding="utf-8").replace('"S1"', '"SH"'), encoding="utf-8")
+    return home
 
 
 @pytest.mark.parametrize("net,volts", [("+3V3", 3.3), ("/Main/VCC_5V", 5), ("+1.8V", 1.8), ("VBUS", 5), ("GND", 0),

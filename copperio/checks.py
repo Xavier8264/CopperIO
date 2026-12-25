@@ -13,7 +13,7 @@ from .parts import bom
 from .spec import record
 
 RANK = {"error": 0, "warning": 1, "info": 2}
-PRINT = {"silk_over_copper", "silk_overlap", "silk_edge_clearance", "text_height", "text_thickness"}
+PRINT = {"silk_over_copper", "silk_overlap", "silk_edge_clearance", "text_height", "text_thickness", "line_width"}
 LIBRARY = {"lib_symbol_issues", "lib_footprint_issues", "lib_footprint_mismatch", "footprint_link_issues",
            "lib_symbol_mismatch", "endpoint_off_grid"}
 MISMATCH = {"missing_footprint", "net_conflict"}

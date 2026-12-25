@@ -5,11 +5,10 @@ from io import StringIO
 from pathlib import Path
 
 import numpy as np
-import pcbnew
 from scipy.spatial import ConvexHull
 
 from . import mesh
-from .kicad import MM, Project, finding, origin, outline, polygons, run
+from .kicad import MM, Project, finding, origin, outline, pcbnew, polygons, run
 
 DEFAULTS = {"style": "shell", "process": "fdm", "shape": "outline", "wall": 2, "floor": 2, "gap": 0.5, "corner": 1.5,
             "below": None, "above": None, "clearance": 0.4, "mounts": None, "screw": None, "openings": {},

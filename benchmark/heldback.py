@@ -3,10 +3,9 @@ and first run against checks frozen at commit 4c054a6. Any new error or warning 
 Lists: https://jlcpcb.com/blog/electrical-schematic-design-mistakes, https://makezine.com/?p=513595 and
 https://applied-ee.github.io/ee-notebook/docs/design-development/schematic-design/early-design-reviews"""
 import faults
-import pcbnew
 from faults import ANY, add_track, copper, shift, without, wiring
 
-from copperio.kicad import MM
+from copperio.kicad import MM, pcbnew
 
 start = len(faults.FAULTS)
 

@@ -6,9 +6,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
-import pcbnew
 
-from .kicad import FABS, MM, Project, distance, fill_zones, frame, outline, run
+from .kicad import FABS, MM, Project, distance, fill_zones, frame, outline, pcbnew, run
 from .pairs import lay_pairs, pair_report
 from .raster import Grid
 from .search import search, stamp
