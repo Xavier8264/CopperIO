@@ -110,7 +110,7 @@ def concerns_fab(violation, items):
 
 
 def tolerated(violation):
-    """Below the factory's limit, yet such boards are made: print, mask webs, pads at the edge, holes within one part."""
+    """Below the factory's limit, yet made every day: print, mask webs, pads at the edge, holes within one part."""
     kind, items = violation["type"], [item["description"] for item in violation["items"]]
     owners = [re.search(r"ad .*?of (\S+)", text) for text in items]
     return (kind in PRINT or kind == "solder_mask_bridge"
