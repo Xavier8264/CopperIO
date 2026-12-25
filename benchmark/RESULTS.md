@@ -1,8 +1,46 @@
 # Fault benchmark
 
-CopperIO catches **46 of 48** known faults. KiCad's ERC and DRC with the same project settings catch 19. The clean board gives 0 errors and 39 warnings.
+| Set | Caught |
+|---|---|
+| Held-back faults, first run | **13 of 25** (KiCad alone 8) |
+| Held-back faults, now | **16 of 25** (KiCad alone 8) |
+| Known faults | **47 of 48** (KiCad alone 19) |
 
-Each fault is put alone into a copy of `board/`. It counts as caught only when a new finding has the right code and names a part or net at fault. The faults were chosen by CopperIO's authors, so read this as a regression test with its gaps shown, not as an independent rating. Run it yourself with `python benchmark/run.py`.
+The first line is the fairest guide to a new mistake. Those faults were written from published lists of common mistakes, for another board, and first run with the checks frozen at commit 4c054a6. Some were then used to improve the checks, so the second line is no longer independent. The checks were developed against the known faults: read that line as a regression test, not a rating. CopperIO's authors chose both sets.
+
+Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net at fault. Known faults also need the right code. The clean boards give: `board/` 0 errors, 39 warnings; `sensor/` 0 errors, 31 warnings. False alarms on published boards are in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
+
+## Held-back faults
+
+| Fault | Stage | CopperIO | KiCad alone |
+|---|---|---|---|
+| LED resistor not wired to its LED | schematic | caught: led_without_resistor | no |
+| Sensor supplied from 5 V instead of 3.3 V | schematic | caught: logic_level | no |
+| One of the processor's decoupling capacitors left out | schematic | **missed** | no |
+| Regulator output capacitor left out | schematic | **missed** | no |
+| Reset pull-up left out | schematic | **missed** | no |
+| Sensor's mode-select input left floating | schematic | caught: pin_not_connected, pin_not_driven | yes |
+| Sensor's address input left floating | schematic | caught: pin_not_connected | yes |
+| LED resistor 22 ohm instead of 1k | schematic | caught: led_current | no |
+| MOSI and MISO swapped at the programming header | schematic | caught: crossed_pair | no |
+| Clock on the wrong processor pin | schematic | **missed** | no |
+| 5 V processor talking to a 3.3 V sensor | schematic | caught: logic_level | no |
+| Chip ground pin not connected | schematic | caught: pin_not_connected, power_pin_not_driven | yes |
+| Power and ground swapped at the programming header | schematic | caught: supply_reversed | no |
+| Crystal load capacitors 18 nF instead of 18 pF | schematic | caught: crystal_load | no |
+| I2C pull-ups 470k instead of 4.7k | schematic | **missed** | no |
+| Analog reference shorted to ground | schematic | **missed** | no |
+| Regulator input fed from its own output | schematic | caught: regulator_loop | no |
+| Processor drawn on a footprint with too few pads | schematic | **missed** | no |
+| No surge protection on the USB connector | schematic | **missed** | no |
+| Hand-drawn footprint with pads 0.2 mm out of place | layout | caught: clearance, shorting_items, silk_over_copper, starved_thermal, unconnected_items | yes |
+| Crystal placed 20 mm from its chip | layout | caught: crystal_far, unconnected_items | yes |
+| Decoupling capacitor on the far side of the board | layout | caught: clearance, courtyards_overlap, decoupling_far, shorting_items, silk_over_copper, solder_mask_bridge, unconnected_items | yes |
+| Buried via the factory does not make as standard | layout | caught: via_dangling | yes |
+| Clock track 60 mm longer than it needs to be | layout | **missed** | no |
+| Sensor rotated half a turn after routing | layout | caught: clearance, shorting_items, silk_over_copper, silk_overlap, solder_mask_bridge, unconnected_items | yes |
+
+## Known faults
 
 | Fault | Stage | CopperIO | KiCad alone |
 |---|---|---|---|
@@ -26,7 +64,7 @@ Each fault is put alone into a copy of `board/`. It counts as caught only when a
 | Regulator output tied to its input | schematic | caught: pin_to_pin | yes |
 | 5 V regulator fitted on the 3.3 V rail | schematic | caught: regulator_voltage | no |
 | SDA and SCL swapped at the sensor | schematic | caught: crossed_pair | no |
-| USB D+ and D- swapped | schematic | **missed** | no |
+| USB D+ and D- swapped | schematic | caught: crossed_pair | no |
 | LED resistor 1 ohm instead of 1k | schematic | caught: led_current | no |
 | Transistor drawn with drain and source swapped | schematic | caught: transistor_backwards | no |
 | Connection never routed | layout | caught: unconnected_items | yes |
