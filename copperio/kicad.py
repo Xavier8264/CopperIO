@@ -60,7 +60,7 @@ def cli():
     found = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli") or next(
         (str(p) for p in (beside, Path(mac)) if p.exists()), None)
     if not found:
-        raise RuntimeError("kicad-cli not found; install KiCad 9 or set KICAD_CLI")
+        raise RuntimeError("kicad-cli not found; install KiCad 9 or 10, or set KICAD_CLI")
     return found
 
 

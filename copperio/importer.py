@@ -101,7 +101,7 @@ def easyeda_pro(path, work, wanted):
     chosen = [key for key, name in names.items() if not wanted or name == wanted]
     if len(chosen) != 1:
         raise ValueError(f"Say which board to import: {', '.join(names.values())}")
-    single = work / f"{re.sub(r'[^\w-]', '_', names[chosen[0]])}.epro"
+    single = work / (re.sub(r"[^\w-]", "_", names[chosen[0]]) + ".epro")
     with zipfile.ZipFile(single, "w", zipfile.ZIP_DEFLATED) as copy:
         for name in archive.namelist():
             if name != "project.json":
@@ -264,7 +264,7 @@ def import_design(paths: list[str], project: str, board: str = "", close: bool =
             unverified += convert(kind, source, raw)
             sheets = read() if read else []
             folder.mkdir(parents=True, exist_ok=True)
-            home = Project(folder / f"{re.sub(r'[^\w\-]', '_', source.stem)}.kicad_pro")
+            home = Project(folder / (re.sub(r"[^\w-]", "_", source.stem) + ".kicad_pro"))
             layout = pcbnew.LoadBoard(str(raw))
             keep_footprints(home, layout)
             if sheets:

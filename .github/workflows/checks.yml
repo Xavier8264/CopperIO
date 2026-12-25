@@ -1,10 +1,10 @@
 name: checks
 on:
-  push: {branches: [main]}
+  push:
   pull_request:
 permissions: {contents: read}
 jobs:
-  checks:
+  kicad-9:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -15,3 +15,9 @@ jobs:
           "$RUNNER_TEMP/copperio/bin/python" -m pytest -q
           "$RUNNER_TEMP/copperio/bin/python" benchmark/run.py --write
           cat benchmark/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+  kicad-10-docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -q -t copperio .
+      - run: docker run --rm --entrypoint python -w /src copperio -m pytest -q -p no:cacheprovider
