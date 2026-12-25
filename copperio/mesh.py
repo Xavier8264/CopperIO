@@ -1,9 +1,7 @@
 """Triangle meshes: pictures and wall thickness."""
-import struct
-import zlib
-
 import numpy as np
 from numba import njit
+from PIL import Image
 
 BACKGROUND = 245
 
@@ -64,11 +62,7 @@ def picture(meshes, path, azimuth, elevation, section=None, size=1100):
     step[1:] |= np.abs(np.diff(solid, axis=0)) > 1
     step[:, 1:] |= np.abs(np.diff(solid, axis=1)) > 1
     image[step] *= 0.35
-    rows = np.pad((image * 255).astype(np.uint8).reshape(shape[1], -1), ((0, 0), (1, 0))).tobytes()
-    chunks = ((b"IHDR", struct.pack(">2I5B", shape[0], shape[1], 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(rows)),
-              (b"IEND", b""))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(
-        struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d)) for k, d in chunks))
+    Image.fromarray((image * 255).astype(np.uint8)).save(path)
     return path
 
 

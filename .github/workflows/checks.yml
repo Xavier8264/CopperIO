@@ -11,7 +11,7 @@ jobs:
       - uses: ./
         with: {projects: benchmark/board, only: erc drc fab circuit layout}
       - run: |
-          "$RUNNER_TEMP/copperio/bin/pip" install -q pytest
+          "$RUNNER_TEMP/copperio/bin/pip" install -q ".[test]"
           "$RUNNER_TEMP/copperio/bin/python" -m pytest -q
           "$RUNNER_TEMP/copperio/bin/python" benchmark/run.py --write
           cat benchmark/RESULTS.md >> "$GITHUB_STEP_SUMMARY"

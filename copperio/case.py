@@ -59,7 +59,7 @@ def arcs(points, tolerance=0.03):
     while i < last:
         end = i + 1
         for j in range(i + 3, last + 1):
-            run, (a, m, c) = points[i:j + 1], points[[i, (i + j) // 2, j]]
+            stretch, (a, m, c) = points[i:j + 1], points[[i, (i + j) // 2, j]]
             (ux, uy), (vx, vy) = m - a, c - a
             twice = 2 * (ux * vy - uy * vx)
             if abs(twice) < 1e-9:
@@ -67,8 +67,8 @@ def arcs(points, tolerance=0.03):
             u, v = ux * ux + uy * uy, vx * vx + vy * vy
             middle = a + np.array((vy * u - uy * v, ux * v - vx * u)) / twice
             radius = np.linalg.norm(a - middle)
-            stride = np.linalg.norm(np.diff(run, axis=0), axis=1)
-            if (abs(np.linalg.norm(run - middle, axis=1) - radius).max() > tolerance or stride.max() ** 2 > radius / 2
+            stride = np.linalg.norm(np.diff(stretch, axis=0), axis=1)
+            if (abs(np.linalg.norm(stretch - middle, axis=1) - radius).max() > tolerance or stride.max() ** 2 > radius / 2
                     or not 0.1 < stride.sum() / radius < 3):
                 break
             end = j
@@ -133,7 +133,10 @@ class Case:
     """World frame: x right, y up the page, z = 0 at the board's underside. The API's y points down."""
 
     def __init__(self, home, settings):
-        import build123d as b
+        try:
+            import build123d as b
+        except ModuleNotFoundError as missing:
+            raise RuntimeError("Cases need build123d: pip install 'copperio[case]'") from missing
         self.b, self.home, self.s = b, home, settings
         self.board = home.load()
         self.left, self.top = origin(self.board)
@@ -172,6 +175,9 @@ class Case:
             for model in fp.Models():
                 placed.setdefault(Path(model.m_Filename).stem, []).append(fp)
         self.fps = {fp.GetReference(): fp for fp in self.board.GetFootprints()}
+        unknown = {*s["heights"], *s["openings"], *s["labels"], *(s["mounts"] or ())} - self.fps.keys()
+        if unknown:
+            raise ValueError(f"Not on the board: {', '.join(sorted(unknown))}")
         self.parts, bodies = {}, []
         for child in b.import_step(step).children:
             if not child.faces():
@@ -193,8 +199,10 @@ class Case:
             self.unverified.append(f"{ref} is taken as a {height} mm high box, as given in heights")
         for ref, fp in self.fps.items():
             if ref not in self.parts and role(fp) not in ("mount", "none") and not fp.IsDNP():
+                used = role(fp) in ("connector", "button", "screen")
                 self.findings.append(finding(
-                    "warning", "case_no_model", f"{ref} has no 3D model, so the case ignores it", [ref],
+                    "error" if used else "warning", "case_no_model",
+                    f"{ref} has no 3D model, so the case {'has no opening for' if used else 'ignores'} it", [ref],
                     at=self.api(*self.xy(fp.GetPosition())), fix=f'Set heights: {{"{ref}": mm}} to reserve its room'))
         self.boxes = {ref: shape.bounding_box() for ref, shape in self.parts.items()}
 
@@ -296,9 +304,10 @@ class Case:
         fp, box, name = self.fps[ref], self.boxes[ref], self.fps[ref].GetFPIDAsString()
         side, c = wish.get("side"), s["clearance"]
         edge = self.facing(ref, SIDES.get(side, side) if side not in ("top", "bottom", None) else None)
+        plug = next((size for pattern, size in PLUGS.items() if re.search(pattern, name)), None)
         if side is None:
             upright = "bottom" if fp.IsFlipped() else "top"
-            limit = -5 if kind == "connector" else -0.5
+            limit = -np.inf if plug or "Horizontal" in name else -5 if kind == "connector" else -0.5
             side = "edge" if edge and edge[0] > limit and "Vertical" not in name else upright
         round_ = wish.get("shape", "round" if kind == "led" or kind == "button" and re.search(
             "Push|Tact|KMR|EVQ|B3", name) else "rect") == "round"
@@ -319,7 +328,6 @@ class Case:
         reach, angle, offset = edge
         turned = self.parts[ref].rotate(b.Axis.Z, -angle).bounding_box()
         front = turned.max.X
-        plug = next((size for pattern, size in PLUGS.items() if re.search(pattern, name)), None)
         skin = mesh.triangles(self.parts[ref].rotate(b.Axis.Z, -angle))
         face = skin[skin[..., 0].max(1) > min(front, offset) - 0.3][..., 2]
         w, h, z = turned.size.Y, np.ptp(face), (face.max() + face.min()) / 2
@@ -376,7 +384,7 @@ class Case:
 
     def label(self, text, about):
         """Letters cut 0.4 mm into the lid, just inside the opening they name."""
-        (x, y), (w, h) = about["at"], about["size"]
+        (x, y), (_, h) = about["at"], about["size"]
         if about["side"] in ("top", "bottom"):
             y += h / 2 + 3
         else:
@@ -516,9 +524,9 @@ class Case:
             w = s["loops"] + 6
             for end, way in ((x0, -1), (x1, 1)) if long else ((-y1, -1), (-y0, 1)):
                 bars = []
-                for near, far, width, low, high in ((-4, 5.5, w, self.bottom, self.bottom + 4),
+                for close, far, width, low, high in ((-4, 5.5, w, self.bottom, self.bottom + 4),
                                                     (0.3, 3, s["loops"], self.bottom - 1, self.bottom + 5)):
-                    a, z = sorted((end + way * near, end + way * far))
+                    a, z = sorted((end + way * close, end + way * far))
                     m = -cy if long else cx
                     across = (m - width / 2, m + width / 2)
                     bars.append(self.block((a, across[0], low), (z, across[1], high)) if long else
@@ -565,11 +573,17 @@ class Case:
         for f in s["features"]:
             name, op = f.get("on", "lid"), f["op"]
             if op in ("round", "chamfer"):
-                edges = pieces[name].edges()
                 level = f.get("edges", "top")
-                edges = (edges.filter_by(b.Axis.Z) if level == "vertical" else
-                         edges.group_by(b.Axis.Z)[-1 if level == "top" else 0])
-                pieces[name] = (b.fillet if op == "round" else b.chamfer)(edges, f["size"])
+                if level == "vertical":
+                    edges = pieces[name].edges().filter_by(b.Axis.Z)
+                else:
+                    flat = pieces[name].faces().filter_by(b.Plane.XY).group_by(b.Axis.Z)[-1 if level == "top" else 0]
+                    edges = flat.sort_by(b.SortBy.AREA)[-1].outer_wire().edges()
+                try:
+                    pieces[name] = (b.fillet if op == "round" else b.chamfer)(edges, f["size"])
+                except ValueError as problem:
+                    raise ValueError(f"The {level} edges of {name} cannot take a {op} of {f['size']} mm; try a smaller one"
+                                     ) from problem
             elif op == "part":
                 pieces[f["name"]] = solid_of(f)
             else:
@@ -663,10 +677,9 @@ class Case:
         if self.s["style"] == "sheets" and self.screws:
             lower, upper = self.screws[0]["spacers_mm"]
             fixings += [f"- {len(self.screws)} spacers of {lower} mm and {len(self.screws)} of {upper} mm, and a nut each"]
-        caps = [name for name in self.caps]
         steps = [f"Put {', '.join(item['name'] for item in self.s['loose'])} in place." if self.s["loose"] else "",
                  "Lower the board onto the base.",
-                 f"Lay the lid upside down and drop in {', '.join(caps)}, then bring the two halves together." if caps else
+                 f"Lay the lid upside down and drop in {', '.join(self.caps)}, then bring the two halves together." if self.caps else
                  "Put the lid on.",
                  "Drive the screws in from the lid." if self.screws else "Press the lid down until it clicks."]
         size = " x ".join(f"{v:g}" for v in self.sizes()["outside_mm"])
@@ -693,7 +706,8 @@ def closed_up(case, spread=0):
 def make_case(project: str, changes: dict | None = None) -> dict:
     """Build a case round the placed board, save its settings in case.json and check it on real solids: collisions,
     putting it together, plug access, wall thickness. Writes output/case: STEP of the closed case, STEP and STL of each
-    piece (DXF too for sheets) and assembly.md. Call with no changes to read the case as it stands.
+    piece (DXF too for sheets) and assembly.md. Call with no changes to read the case as it stands. For simulate_heat inside
+    it, put outside_mm in the spec as air.case_mm.
 
     Coordinates are the board's: mm, x right, y down from the outline's top-left corner; z = 0 is the board's underside,
     up is positive. changes are merged into case.json, null restores a default:
@@ -707,7 +721,7 @@ def make_case(project: str, changes: dict | None = None) -> dict:
     loose: [{"name", "size": [x, y, z], "at": [x, y], "side": below | above, "window": [w, h]?}], a battery or a screen.
     tabs: screw size of wall tabs. loops: strap width.
     features: made in order, [{"op": add | cut | part | round | chamfer, "on": piece, ...}]. round and chamfer take
-      size and edges: top | bottom | vertical. The rest take a shape, and part a name:
+      size and edges: top | bottom (the rim) | vertical. The rest take a shape, and part a name:
       {"shape": "box", "size": [x, y, z]}, {"shape": "cylinder", "d", "d2"?, "h"}, {"shape": "sphere", "d"},
       {"shape": "text", "text", "size", "h"}, {"shape": "extrude", "path": SVG path, "h"},
       {"shape": "revolve", "path": SVG path of radius and depth, "angle"?}, {"shape": "step", "file", "solid"?},

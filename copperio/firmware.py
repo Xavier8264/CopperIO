@@ -400,7 +400,7 @@ def write_board(folder, hw):
         (folder / name).write_text(text, encoding="utf-8")
 
 
-CALLS = re.compile(r"\b(pinMode|digitalWrite|digitalRead|analogRead|analogWrite|attachInterrupt|ledcAttach|"
+CALLS = re.compile(r"\b(?:pinMode|digitalWrite|digitalRead|analogRead|analogWrite|attachInterrupt|ledcAttach|"
                    r"gpio_set_level|gpio_get_level|gpio_set_direction|Pin|DigitalInOut)\s*\(\s*([\w.]+)\s*(?:,\s*([\w.]+))?")
 
 
@@ -417,7 +417,7 @@ def code_findings(folder, hw):
     found = []
     for path, text in texts.items():
         for row, code in enumerate(text.splitlines(), 1):
-            for call, name, mode in CALLS.findall(re.sub(r"//.*", "", code)):
+            for name, mode in CALLS.findall(re.sub(r"//.*", "", code)):
                 pin = constants.get(name, name)
                 known = pin.isdigit() or re.fullmatch(r"(PIN_)?P[A-K]\d+|GPIO_NUM_\d+|A\d+", pin)
                 where = f"{path.relative_to(folder)}:{row}"
@@ -492,7 +492,7 @@ def make_firmware(project: str, framework: str | None = None, chip: str | None =
     return {"folder": str(folder), "framework": framework, "chip": f"{chip['ref']} {chip['mcu']}",
             "board": chip["zephyr"] if framework == "zephyr" else chip["board"], "crystal_hz": hw["hz"], "pins": pins,
             "findings": findings, "unverified": hw["unverified"],
-            "next": {"zephyr": f"west build -b {chip['zephyr']} {folder}", "esphome": f"esphome run {folder / home.name}.yaml",
+            "next": {"zephyr": f"build_firmware, or west build -b {chip['zephyr']} {folder}", "esphome": f"build_firmware to check it, then esphome run {folder / home.name}.yaml",
                      "micropython": "copy the .py files to the chip", "circuitpython": "copy the .py files to CIRCUITPY"}.get(
                          framework, "build_firmware, then run_firmware or flash_firmware")}
 
@@ -524,12 +524,12 @@ def build_firmware(project: str, emulator: bool = False) -> dict:
                 findings.append(finding("error", "firmware_compile", f"{path.name}:{wrong.lineno}: {wrong.msg}"))
         return {"findings": findings, "unverified": ["Only the syntax was checked; nothing was run"]}
     if hw["framework"] in ("zephyr", "esphome"):
-        command = (["west", "build", "-p", "auto", "-b", hw["chip"]["zephyr"], str(folder), "-d", str(folder / "build")]
+        command = (["west", "build", "-p", "auto", "-b", hw["chip"]["zephyr"], str(folder), "-d", str(folder / ".build")]
                    if hw["framework"] == "zephyr" else ["esphome", "config", str(folder / f"{hw['name']}.yaml")])
         if not shutil.which(command[0]):
             raise RuntimeError(f"{command[0]} is not installed; run this where it is: {' '.join(command)}")
         done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        build = folder / "build/zephyr"
+        build = folder / ".build/zephyr"
     else:
         env = environment(folder, "emulator" if emulator else "board")
         done = pio("run", "-d", folder, "-e", env)
