@@ -167,8 +167,7 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
                         for net, plan in rails(circuit).items()},
               "sources": {f"{ref} {net}": {"volts": s["volts"], "amps": round3(-flow(op, ref, net)),
                                            "start_peak_amps": round3(-start.amps[ref, net].min())}
-                          for (ref, net), s in circuit.sources.items()},
-              "findings": faults, "missing": circuit.missing()}
+                          for (ref, net), s in circuit.sources.items()}} | circuit.verdict(faults)
     traced = [*(nets or []), *(n for n in rails(circuit) if n not in (nets or []))]
     scope = extra[0] if extra else start
     columns = np.column_stack([scope.x.real, *(abs(scope.volts[n]) if test == "response" else scope.volts[n] for n in traced)])
@@ -228,4 +227,4 @@ def simulate_power(project: str, load: str = "typical", changes: dict | None = N
             {"hours": round3(capacity / 1000 / drawn)} if capacity and drawn > 0 else {})
     elif any(re.match(r"BT\d", ref) for ref, _ in circuit.sources):
         circuit.ask("sources", "At what voltages is the battery full and empty? Give the source volts, full and empty.")
-    return result | {"findings": faults, "missing": circuit.missing()}
+    return result | circuit.verdict(faults)

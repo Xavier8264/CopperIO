@@ -1,4 +1,4 @@
-"""Shared by the copper and heat benches: rasters, the layer stack, linear solves and pictures."""
+"""Shared by the copper and heat benches: cells, the layer stack, linear solves and pictures."""
 import re
 import struct
 import zlib
@@ -7,27 +7,53 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import splu
 
+from ..raster import Grid
+
+FINE = 4
 FR4_GAP = 1.51
 
 
-def raster(contours, x0, y0, step, shape):
-    """Even-odd fill of contours (points in mm), sampled at the centres of shape's cells."""
-    rows, columns = [], []
-    for points in contours:
-        a = np.asarray(points, float)
-        b = np.roll(a, -1, 0)
-        low, high = np.where((a[:, 1] < b[:, 1])[:, None], a, b), np.where((a[:, 1] < b[:, 1])[:, None], b, a)
-        first, last = (np.clip(np.ceil((end[:, 1] - y0) / step - 0.5), 0, shape[0]).astype(int) for end in (low, high))
-        count = last - first
-        edge = np.repeat(np.arange(len(a)), count)
-        row = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count) + first[edge]
-        rise = (y0 + (row + 0.5) * step - low[edge, 1]) / (high[edge, 1] - low[edge, 1])
-        x = low[edge, 0] + rise * (high[edge, 0] - low[edge, 0])
-        rows.append(row)
-        columns.append(np.clip(np.ceil((x - x0) / step - 0.5), 0, shape[1]).astype(int))
-    toggles = np.zeros((shape[0], shape[1] + 1), np.int32)
-    np.add.at(toggles, (np.concatenate(rows), np.concatenate(columns)), 1)
-    return np.cumsum(toggles, 1)[:, :-1] % 2 == 1
+class Cells:
+    """The board as square cells, each FINE by FINE raster samples, so copper narrower than a cell keeps its width."""
+
+    def __init__(self, board, size):
+        self.size, self.grid = size, Grid(board, size / FINE, 0)
+        self.shape = -(-self.grid.height // FINE), -(-self.grid.width // FINE)
+
+    def paint(self, polys):
+        mask = np.zeros((self.shape[0] * FINE, self.shape[1] * FINE), bool)
+        for poly in polys:
+            rows, columns, part = self.grid.window(poly)
+            mask[rows, columns] |= part
+        return mask
+
+    def under(self, poly, mask=True):
+        """Flat numbers of the cells a polygon covers where the mask is painted, and the share it covers."""
+        rows, columns, part = self.grid.window(poly)
+        ys, xs = np.nonzero(part & (mask if mask is True else mask[rows, columns]))
+        found, count = np.unique((ys + rows.start) // FINE * self.shape[1] + (xs + columns.start) // FINE, return_counts=True)
+        return found, count / FINE ** 2
+
+    def at(self, x, y):
+        """Row and column of the cell at a KiCad position in mm, not always on the board."""
+        return tuple(np.floor((np.asarray(v) - edge) / self.size + 0.5 / FINE).astype(int)
+                     for v, edge in ((y, self.grid.top), (x, self.grid.left)))
+
+    def centre(self, row, column):
+        middle = (FINE - 1) / 2 / FINE
+        return self.grid.left + (column + middle) * self.size, self.grid.top + (row + middle) * self.size
+
+    def filled(self, mask):
+        """The share of each cell that is painted."""
+        return mask.reshape(self.shape[0], FINE, self.shape[1], FINE).mean((1, 3))
+
+    def joined(self, mask):
+        """For cells touching along x, then along y (transposed): the share of their width painted centre to centre."""
+        half = FINE // 2
+        for lanes in (mask, mask.T):
+            lanes = lanes.reshape(len(lanes), -1, FINE)
+            open_ = lanes[:, :-1, half:].all(2) & lanes[:, 1:, :half].all(2)
+            yield open_.reshape(-1, FINE, open_.shape[1]).mean(1)
 
 
 def stack(project, board):
@@ -65,8 +91,8 @@ def solve(a, b, conductance, inflow, fixed=None, leak=0):
 
 
 def neighbours(index):
-    """Pairs of touching cells in a (rows, columns) array of node numbers, along x then along y."""
-    return (index[:, :-1], index[:, 1:]), (index[:-1], index[1:])
+    """Pairs of touching cells in a (rows, columns) array of node numbers, along x, then along y (transposed)."""
+    return (index[:, :-1], index[:, 1:]), (index.T[:, :-1], index.T[:, 1:])
 
 
 def picture(path, values, scale=4):

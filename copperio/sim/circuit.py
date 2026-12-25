@@ -65,7 +65,7 @@ class Circuit:
         self.ground = max(grounds, key=lambda n: len(self.nets[n]))
         self.nodes = {net: f"n{i}" for i, net in enumerate(self.nets)} | {self.ground: "0"}
         self.lines = ["Vss ss 0 dc 1 " + RAMP.format(1), ".options savecurrents rshunt=1e10 itl1=500"]
-        self.flows, self.asks, self.sources, self.regulators = [], {}, {}, []
+        self.flows, self.asks, self.assumed, self.sources, self.regulators = [], {}, {}, {}, []
         self.driven, self.done, self.leds, self.floating_enables = {self.ground}, set(), [], []
         self.stated = {kind: {self.locate(key): v for key, v in self.spec.get(kind, {}).items()}
                        for kind in ("sources", "loads", "pins")}
@@ -103,11 +103,38 @@ class Circuit:
             grouped.setdefault(alike, item | {"refs": []})["refs"].append(ref)
         return [{k: v for k, v in item.items() if k != "refs" or len(v) > 1} for item in grouped.values()]
 
+    def assume(self, key, value):
+        self.assumed[key] = value
+        return value
+
+    def unverified(self):
+        """Numbers assumed here, and numbers stated in the spec with no source under evidence."""
+        def leaves(node, path):
+            return [leaf for k, v in node.items() for leaf in leaves(v, f"{path}.{k}")] if isinstance(node, dict) else [
+                leaf for v in node for leaf in leaves(v, path)] if isinstance(node, list) else [path]
+
+        proven = tuple(self.spec.get("evidence", {}))
+        stated = dict.fromkeys(leaf for kind in ("sources", "loads", "regulators", "parts", "battery_mah", "air")
+                               if kind in self.spec for leaf in leaves(self.spec[kind], kind))
+        grouped = {}
+        for key, value in self.assumed.items():
+            kind, _, rest = key.partition(".")
+            ref, _, name = rest.rpartition(".")
+            grouped.setdefault(f"{name or rest or kind} = {value:g}", []).append(ref)
+        return [f"{key}: stated without evidence" for key in stated if not f"{key}.".startswith(tuple(f"{p}." for p in proven))] \
+            + [f"{what}: assumed" + (f" for {', '.join(refs[:12])}{' ...' if refs[12:] else ''}" if refs[0] else "")
+               for what, refs in grouped.items()]
+
+    def verdict(self, faults):
+        return {"findings": faults, "missing": self.missing(), "unverified": self.unverified()}
+
     def stat(self, ref, key, default=None, question=None):
         stated = self.spec.get("parts", {})
         value = (stated.get(ref) or stated.get(self.parts[ref]["value"], {})).get(key)
         if value is None:
-            return self.ask(f"parts.{ref}.{key}", question, default) if question else default
+            if question:
+                return self.ask(f"parts.{ref}.{key}", question, default)
+            return default if default is None else self.assume(f"parts.{ref}.{key}", default)
         return value
 
     def value(self, ref, part):
@@ -195,10 +222,11 @@ class Circuit:
         current = f"i({sense})"
         on = "1"
         if enable:
+            threshold = stated.get("enable_volts") or self.assume(f"regulators.{ref}.enable_volts", 1)
             low_is_on = any(re.match(r"~\{(EN|ON)", i["name"]) for i in part["pins"].values() if i["net"] == enable)
             self.add(ref, "R", self.ground if low_is_on else source, enable, "10meg", weak=True)
             self.floating_enables.append((ref, enable))
-            on = f"(0.5{'-' if low_is_on else '+'}0.5*tanh(20*(v({node[enable]})-{stated.get('enable_volts', 1)})))" \
+            on = f"(0.5{'-' if low_is_on else '+'}0.5*tanh(20*(v({node[enable]})-{threshold})))" \
                 if node[enable] != "0" else str(int(low_is_on))
         dropout = stated.get("dropout", known.get("dropout"))
         if dropout is None:
@@ -337,7 +365,7 @@ class Circuit:
 
     def polarity(self, ref, part):
         text = f"{part['value']} {part['symbol']} {part['fields'].get('Description', '')}".upper()
-        found = self.stat(ref, "type") or next((t for t, p in (
+        found = self.spec.get("parts", {}).get(ref, {}).get("type") or next((t for t, p in (
             ("npn", r"NPN"), ("pnp", r"PNP"), ("nmos", r"NMOS|N-CHANNEL|N-MOSFET"),
             ("pmos", r"PMOS|P-CHANNEL|P-MOSFET")) if re.search(p, text)), None)
         return found or self.ask(f"parts.{ref}.type", f"Is {ref} ({part['value']}) npn, pnp, nmos or pmos?")
@@ -415,7 +443,7 @@ class Circuit:
             self.lines.append(f"{name} {name}p {self.nodes[self.ground_of(ref)]} dc {supply['volts']} ac "
                               f"{int(not self.sources)} {RAMP.format(supply['volts'])}")
             self.sources[ref, net] = supply | {"name": name}
-            self.add(ref, "R", f"{name}p", net, supply.get("ohms", 0.05))
+            self.add(ref, "R", f"{name}p", net, supply.get("ohms") or self.assume(f"sources.{ref}.ohms", 0.05))
             self.flows.append((ref, self.ground_of(ref), 1, self.flows[-1][3]))
         if not found and not any(k.startswith("sources.") for k in self.asks):
             self.ask("sources", "Which pin supplies the board, and at what voltage? For example {\"J1.1\": 5}")
@@ -452,6 +480,7 @@ class Circuit:
                             states[ref, net] = state
         for (ref, net), state in states.items():
             rails = self.power_nets(self.parts[ref])
+            self.assume(f"pins.{ref}.output_ohms", PIN_OHMS)
             if state in ("high", "low"):
                 self.add(ref, "R", rails[0] if state == "high" and rails else self.ground_of(ref), net, PIN_OHMS)
             else:

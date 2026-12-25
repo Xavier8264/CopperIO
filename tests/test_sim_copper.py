@@ -116,7 +116,7 @@ def test_track_resistance_rise_and_fix(board):
     assert result["findings"] == []
     codes = {f["code"]: f for f in solve(board, loads={"U2.1": 3})[1]["findings"]}
     assert codes["voltage_drop"]["severity"] == "error"
-    assert "Widen it to 0.95 mm" in codes["track_overcurrent"]["fix"]
+    assert "Widen it to 0.9 mm" in codes["track_overcurrent"]["fix"]
 
 
 def test_parallel_tracks_tee_and_vias(board):

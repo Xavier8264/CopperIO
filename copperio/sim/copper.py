@@ -6,15 +6,14 @@ import pcbnew
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ..kicad import MM, finding, is_ground, origin, polygons
+from ..kicad import MM, finding, is_ground, origin
 from .circuit import Circuit
 from .electrical import last, rails, round3
-from .field import neighbours, raster, solve, stack
+from .field import Cells, neighbours, solve, stack
 
 RESISTIVITY = 1.72e-5 * (1 + 0.00393 * 20)
 PLATING = 0.02
 CELLS = 150_000
-FINE = 4
 SHORT = 1e6
 MIN_AMPS = 0.01
 CONTACT = 0.3
@@ -27,10 +26,6 @@ def trace_rise(amps, area, outer):
 
 def area_for(amps, rise, outer):
     return (amps / ((0.048 if outer else 0.024) * rise ** 0.44)) ** (1 / 0.725) / 1550
-
-
-def contours(poly):
-    return [[(x / MM, y / MM) for x, y in chain] for chain in polygons(poly)]
 
 
 def arc_points(arc):
@@ -57,7 +52,7 @@ class Net:
             pads = [(p, node) for _, p, node in self.pads if p.IsOnLayer(layer)]
             self.trace(depth, copper, [t for t in items if t.Type() != pcbnew.PCB_VIA_T and t.GetLayer() == layer],
                        [v.GetPosition() for v in vias if v.IsOnLayer(layer)], pads)
-            self.pour(depth, copper, pads, [
+            self.pour(board, depth, copper, pads, [
                 fill for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetname() == name and z.IsOnLayer(layer)
                 and (fill := z.GetFilledPolysList(layer)).OutlineCount()], layer)
         for via in vias:
@@ -110,38 +105,30 @@ class Net:
             if level == depth:
                 self.shorts += [(node, contact) for pad, contact in pads if pad.HitTest(pcbnew.VECTOR2I(x, y))]
 
-    def pour(self, depth, copper, pads, fills, layer):
+    def pour(self, board, depth, copper, pads, fills, layer):
         if not fills:
             return
-        boxes = [fill.BBox() for fill in fills]
-        x0, y0 = min(b.GetLeft() for b in boxes) / MM, min(b.GetTop() for b in boxes) / MM
-        x1, y1 = max(b.GetRight() for b in boxes) / MM, max(b.GetBottom() for b in boxes) / MM
-        cell = max(0.1, math.sqrt(sum(fill.Area() for fill in fills) / MM ** 2 / CELLS))
-        rows, columns = math.ceil((y1 - y0) / cell), math.ceil((x1 - x0) / cell)
-        draw = lambda poly: raster(contours(poly), x0, y0, cell / FINE, (rows * FINE, columns * FINE))
-        blocks = lambda mask: mask.reshape(rows, FINE, columns, FINE).sum((1, 3))
-        fine = np.logical_or.reduce([draw(fill) for fill in fills])
-        filled = blocks(fine)
+        cells = Cells(board, max(0.1, math.sqrt(sum(fill.Area() for fill in fills) / MM ** 2 / CELLS)))
+        fine = cells.paint(fills)
+        filled = cells.filled(fine)
         ys, xs = np.nonzero(filled)
         index = np.full(filled.shape, -1)
         index[ys, xs] = np.arange(len(ys)) + self.nodes(len(ys))
-        half = FINE // 2
-        for (a, b), lanes in zip(neighbours(index), (fine, fine.T)):
-            lanes = lanes.reshape(len(lanes), -1, FINE)
-            share = (lanes[:, :-1, half:].all(2) & lanes[:, 1:, :half].all(2)).reshape(-1, FINE, lanes.shape[1] - 1).mean(1)
-            share = share if share.shape == a.shape else share.T
-            row, column = np.nonzero(share)
-            self.sheets.append((a[row, column], b[row, column], share[row, column] * copper / RESISTIVITY,
-                                depth, x0 + (column + 0.5) * cell, y0 + (row + 0.5) * cell))
+        places = cells.centre(*np.indices(filled.shape))
+        for along, ((a, b), share) in enumerate(zip(neighbours(index), cells.joined(fine))):
+            on = np.nonzero(share)
+            x, y = (v[on[::-1] if along else on] for v in places)
+            self.sheets.append((a[on], b[on], share[on] * copper / RESISTIVITY, depth, x, y))
         for pad, contact in pads:
-            covered = blocks(draw(pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)) & fine)
-            if covered.any():
-                self.shorts += [(node, contact) for node in index[covered >= min(covered.max(), FINE * half)]]
+            under, share = cells.under(pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE), fine)
+            if len(under):
+                self.shorts += [(node, contact) for node in index.flat[under[share >= min(share.max(), 0.5)]]]
+        reach = int(CONTACT / cells.size)
         for (level, x, y), node in self.points.items():
-            row, column = int((y / MM - y0) // cell), int((x / MM - x0) // cell)
-            if level == depth and 0 <= row < rows and 0 <= column < columns and filled[row, column] >= FINE * half:
-                near = np.hypot(xs - (x / MM - x0) / cell + 0.5, ys - (y / MM - y0) / cell + 0.5) < CONTACT / cell
-                self.shorts += [(node, touched) for touched in {index[row, column], *index[ys[near], xs[near]]}]
+            row, column = cells.at(x / MM, y / MM)
+            if level == depth and 0 <= row < len(index) and 0 <= column < index.shape[1] and filled[row, column] >= 0.5:
+                near = index[max(row - reach, 0):row + reach + 1, max(column - reach, 0):column + reach + 1]
+                self.shorts += [(node, touched) for touched in near[near >= 0]]
 
     def solve(self, amps):
         """amps: the current into each part from this net. Voltages are relative to the part that carries the most."""
@@ -234,4 +221,4 @@ def simulate_copper(project: str, load: str = "typical", nets: list[str] | None 
                                       f"{run['rise']:.0f} C hotter", nets=[name], at=at, layer=layer,
                                       fix=f"Widen it to {math.ceil(times * run['width'] * 20) / 20} mm or pour the net."
                                       if kind == "track" else f"Use {math.ceil(times)} vias side by side."))
-    return {"nets": report, "findings": faults, "missing": circuit.missing()}
+    return {"nets": report} | circuit.verdict(faults)
