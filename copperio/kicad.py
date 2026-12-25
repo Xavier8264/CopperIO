@@ -11,6 +11,7 @@ from pathlib import Path
 import pcbnew
 
 MM = 1_000_000
+MAJOR = pcbnew.GetMajorMinorVersion().split(".")[0]
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
 
 
@@ -70,9 +71,9 @@ FABS = json.loads((Path(__file__).parent / "fabs.json").read_text(encoding="utf-
 
 @cache
 def share(kind):
-    override = os.environ.get({"symbols": "KICAD9_SYMBOL_DIR", "footprints": "KICAD9_FOOTPRINT_DIR"}[kind])
+    override = [os.environ.get(f"KICAD{v}_{kind[:-1].upper()}_DIR") for v in (MAJOR, 9, 10)]
     root = Path(cli()).resolve().parent.parent
-    for path in (override, root / "share/kicad" / kind, root / "SharedSupport" / kind, f"/usr/share/kicad/{kind}"):
+    for path in (*override, root / "share/kicad" / kind, root / "SharedSupport" / kind, f"/usr/share/kicad/{kind}"):
         if path and Path(path).is_dir():
             return Path(path)
     raise RuntimeError(f"KiCad {kind} library not found")
@@ -86,7 +87,7 @@ class Project:
         if path.suffix:
             self.dir, self.name = path.parent, path.stem
         else:
-            found = sorted(path.glob("*.kicad_pro")) or sorted(path.glob("*.kicad_pcb"))
+            found = [p for kind in ("pro", "pcb", "sch") for p in sorted(path.glob(f"*.kicad_{kind}"))]
             self.dir, self.name = path, found[0].stem if found else path.name
         self.sch, self.pcb, self.pro = (self.dir / f"{self.name}.kicad_{s}" for s in ("sch", "pcb", "pro"))
         self.out = self.dir / "output"
@@ -139,6 +140,18 @@ class Project:
         return parts
 
 
+def library_table(home, kind, names):
+    """List the libraries in use beside the project, so KiCad resolves them on any computer."""
+    tag, suffix, variable = {"symbols": ("sym", "kicad_sym", "SYMBOL"), "footprints": ("fp", "pretty", "FOOTPRINT")}[kind]
+    rows = []
+    for library in sorted({n.split(":")[0] for n in names if ":" in n}):
+        local = (home.dir / f"{library}.{suffix}").exists()
+        folder = "${KIPRJMOD}" if local else f"${{KICAD{MAJOR}_{variable}_DIR}}"
+        rows.append(["lib", ["name", Quoted(library)], ["type", Quoted("KiCad")],
+                     ["uri", Quoted(f"{folder}/{library}.{suffix}")], ["options", Quoted("")], ["descr", Quoted("")]])
+    (home.dir / f"{tag}-lib-table").write_text(dump([f"{tag}_lib_table", ["version", 7], *rows]), encoding="utf-8")
+
+
 def board_netlist(board):
     return {fp.GetReference(): {
         "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(), "symbol": "",
@@ -176,9 +189,16 @@ def number(text):
     return float(f"{whole}.{tail}" if tail and "." not in whole else whole) * scale
 
 
+def frame(board):
+    """Bounding box of the outline, or of whatever is on Edge.Cuts when it is not closed."""
+    poly = pcbnew.SHAPE_POLY_SET()
+    closed = board.GetBoardPolygonOutlines(poly) and poly.OutlineCount()
+    return poly.BBox() if closed else board.GetBoardEdgesBoundingBox()
+
+
 def origin(board):
     """Top-left corner of the board outline; every coordinate in the API is relative to it."""
-    box = board.GetBoardEdgesBoundingBox()
+    box = frame(board)
     return box.GetX(), box.GetY()
 
 
