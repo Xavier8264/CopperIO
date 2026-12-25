@@ -429,21 +429,21 @@ def tidy_labels(board, refs):
 
 
 def settle(text, box, limits, taken):
+    """Put a label beside or on its part at the 1 mm height factories print; False when nothing is free."""
     centre = box.Centre()
-    for size in (1.0, 0.8):
-        text.SetTextSize(pcbnew.VECTOR2I_MM(size, size))
-        text.SetTextThickness(int(0.15 * size * MM))
-        for angle in (0, 90):
-            text.SetTextAngleDegrees(angle)
-            text.SetPosition(centre)
+    text.SetTextSize(pcbnew.VECTOR2I_MM(1, 1))
+    text.SetTextThickness(int(0.15 * MM))
+    for angle in (0, 90):
+        text.SetTextAngleDegrees(angle)
+        text.SetPosition(centre)
+        own = text.GetBoundingBox()
+        dx, dy = (box.GetWidth() + own.GetWidth()) // 2, (box.GetHeight() + own.GetHeight()) // 2
+        for x, y in ((0, -dy), (0, dy), (dx, 0), (-dx, 0), (dx, -dy), (-dx, -dy), (dx, dy), (-dx, dy), (0, 0)):
+            text.SetPosition(pcbnew.VECTOR2I(centre.x + x, centre.y + y))
             own = text.GetBoundingBox()
-            dx, dy = (box.GetWidth() + own.GetWidth()) // 2, (box.GetHeight() + own.GetHeight()) // 2
-            for x, y in ((0, -dy), (0, dy), (dx, 0), (-dx, 0), (dx, -dy), (-dx, -dy), (dx, dy), (-dx, dy), (0, 0)):
-                text.SetPosition(pcbnew.VECTOR2I(centre.x + x, centre.y + y))
-                own = text.GetBoundingBox()
-                if limits.Contains(own) and not any(own.Intersects(t) for t in taken):
-                    taken.append(own)
-                    return True
+            if limits.Contains(own) and not any(own.Intersects(t) for t in taken):
+                taken.append(own)
+                return True
     return False
 
 

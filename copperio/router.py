@@ -1,6 +1,8 @@
 """Negotiated-congestion router: nets may cross at first, then pay ever more until every conflict is gone."""
 import json
+import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -167,7 +169,8 @@ class Router:
             self.tally(count, key, net, sign)
 
     def find_terminals(self, only):
-        """Group each net's pads, copper and fills that already touch; every group is one terminal."""
+        """Group each net's pads, copper and fills that already touch. Groups with a pad are terminals; tracks that reach
+        none are loose."""
         self.board.BuildConnectivity()
         links = self.board.GetConnectivity()
         items = [i for i in [*self.board.GetPads(), *self.board.GetTracks()] if i.GetNetCode() in only]
@@ -198,12 +201,13 @@ class Router:
         for net in self.nets.values():
             if net.code in only:
                 net.terminals = []
-        groups = {}
+        groups, self.loose = {}, []
         for n, item in enumerate(items):
             if isinstance(item, tuple) or item.Type() != pcbnew.PCB_ZONE_T:
                 groups.setdefault(root(n), []).append(item)
         for members in groups.values():
             if not any(is_pad(m) or not isinstance(m, tuple) and m.m_Uuid.AsString() in self.tips for m in members):
+                self.loose += [m for m in members if not isinstance(m, tuple)]
                 continue
             code = members[0][0] if isinstance(members[0], tuple) else members[0].GetNetCode()
             self.nets[code].terminals.append(members)
@@ -542,14 +546,17 @@ def make_room(board, fab, pitch, codes, laid, deadline, tips):
         fill_zones(board)
 
 
+def drc(home, board):
+    home.save(board)
+    home.out.mkdir(parents=True, exist_ok=True)
+    report = home.out / "route-drc.json"
+    run("pcb", "drc", "--severity-all", "--format", "json", "-o", report, home.pcb)
+    return json.loads(report.read_text(encoding="utf-8"))
+
+
 def feed_starved_pads(home, board):
     """Join a pad solidly to its pour where KiCad finds too few thermal spokes."""
-    home.save(board)
-    report = home.out / "starved.json"
-    home.out.mkdir(parents=True, exist_ok=True)
-    run("pcb", "drc", "--severity-all", "--format", "json", "-o", report, home.pcb)
-    found = {i["uuid"] for v in json.loads(report.read_text(encoding="utf-8"))["violations"]
-             if v["type"] == "starved_thermal" for i in v["items"]}
+    found = {i["uuid"] for v in drc(home, board)["violations"] if v["type"] == "starved_thermal" for i in v["items"]}
     for pad in board.GetPads():
         if pad.m_Uuid.AsString() in found:
             pad.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
@@ -583,14 +590,22 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     paired, tips = lay_pairs(Router(board, fab, pitch), codes)
     laid = lay(board, fab, pitch, codes, deadline, tips)
     make_room(board, fab, pitch, codes, laid, deadline, tips)
+    loose = open_nets(board, fab, codes)[0].loose
+    for track in loose:
+        if not track.IsLocked():
+            board.Delete(track)
     feed_starved_pads(home, board)
-    home.save(board)
+    report = drc(home, board)
     router, missing = open_nets(board, fab, codes)
+    named = re.findall(r"\[([^\]]+)\]", " ".join(i["description"] for v in report["unconnected_items"] for i in v["items"]))
+    missing = {*missing, *(code for code in codes if router.nets[code].name in named)}
     tracks = [t for t in board.GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
     narrow = {t.GetNetname() for t in tracks if t.GetWidth() / MM < router.nets[t.GetNetCode()].width - 0.001}
     return {"open": {router.nets[code].name: explain(router, router.nets[code]) for code in missing},
             "tracks_mm": round(sum(t.GetLength() for t in tracks) / MM, 1), "vias": len(board.GetTracks()) - len(tracks),
-            "narrowed_beside_pins": sorted(narrow), "pairs": pair_report(board, router, codes, paired), "seconds": round(time.time() - started, 1)}
+            "narrowed_beside_pins": sorted(narrow), "pairs": pair_report(board, router, codes, paired),
+            "drc_errors": dict(Counter(v["type"] for v in report["violations"] if v["severity"] == "error")),
+            "seconds": round(time.time() - started, 1)}
 
 
 TOOLS = [route]
