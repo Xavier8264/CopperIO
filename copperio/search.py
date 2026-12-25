@@ -23,7 +23,7 @@ def stamp(count, x0, y0, x1, y1, radius, value):
 
 
 @njit(cache=True)
-def search(net, wide, neck, via, near, used, used_via, history, sources, targets, to_via, usable, press, via_cost,
+def search(net, wide, neck, via, near, used, neck_used, used_via, history, sources, targets, to_via, usable, press, via_cost,
            detour, g, came, touched):
     """A* from any source cell to any target cell, or to any spot for a via when to_via is set.
     wide, neck and via hold, per cell, 0 when free, a net when only that net may enter, or -1.
@@ -39,7 +39,7 @@ def search(net, wide, neck, via, near, used, used_via, history, sources, targets
             y, x = divmod(cell % plane, width)
             x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
     goal, marked = -1, 0
-    w, n, u = wide.ravel(), neck.ravel(), used.ravel()
+    w, n, u, slim = wide.ravel(), neck.ravel(), used.ravel(), neck_used.ravel()
     close, h, target = near.ravel(), history.ravel(), targets.ravel()
     v, uv = via.ravel(), used_via.ravel()
 
@@ -80,10 +80,11 @@ def search(net, wide, neck, via, near, used, used_via, history, sources, targets
             step = cell + DX[k] + DY[k] * width
             if w[step] != 0 and w[step] != net and not (close[step] and (n[step] == 0 or n[step] == net)):
                 continue
-            if press < 0 and u[step]:
+            crowd = min(u[step], slim[step]) if close[step] else u[step]
+            if press < 0 and crowd:
                 continue
             price = 1.41421 if DX[k] and DY[k] else 1.0
-            fresh = cost + price * (detour[layer] + h[step] + abs(press) * u[step])
+            fresh = cost + price * (detour[layer] + h[step] + abs(press) * crowd)
             if (px or py) and (px != DX[k] or py != DY[k]):
                 fresh += 0.7 if px * DX[k] + py * DY[k] > 0 else 4.0
             if fresh < g[step] - 1e-4:

@@ -66,7 +66,7 @@ def bom(project: str, boards: int = 5) -> dict:
         offer, need = offers.get(code), len(refs) * boards
         line = {"refs": sorted(refs), "value": value, "footprint": footprint, "lcsc": code, "quantity": need}
         if offer:
-            line |= {k: offer[k] for k in ("mpn", "package", "stock", "price", "basic")}
+            line |= {k: offer[k] for k in ("mpn", "package", "stock", "price", "basic", "description")}
             cost += need * (offer["price"] or 0)
             if offer["stock"] < need:
                 problems.append(f"{', '.join(refs)}: {code} has {offer['stock']} in stock, {need} needed")
@@ -240,7 +240,7 @@ def create_part(project: str, name: str, pins: list[dict], pads: list[dict], bod
     dot.SetLayer(pcbnew.F_SilkS)
     dot.SetWidth(int(0.15 * MM))
     shape.Add(dot)
-    pcbnew.PCB_IO_MGR.PluginFind(pcbnew.PCB_IO_MGR.KICAD_SEXP).FootprintSave(str(folder), shape)
+    pcbnew.PCB_IO_KICAD_SEXPR().FootprintSave(str(folder), shape)
     return pinout(f"local:{name}", f"local:{name}", project)
 
 

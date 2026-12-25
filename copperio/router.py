@@ -1,11 +1,12 @@
 """Negotiated-congestion router: nets may cross at first, then pay ever more until every conflict is gone."""
+import json
 import time
 from dataclasses import dataclass, field
 
 import numpy as np
 import pcbnew
 
-from .kicad import FABS, MM, Project, distance, fill_zones, frame, origin, outline
+from .kicad import FABS, MM, Project, distance, fill_zones, frame, outline, run
 from .raster import Grid
 from .search import search, stamp
 
@@ -30,6 +31,7 @@ class Net:
     via: float
     drill: float
     poured: set
+    era: int = 0
     terminals: list = field(default_factory=list)
     paths: list = field(default_factory=list)
 
@@ -40,15 +42,17 @@ class Router:
         self.grid = grid = Grid(board, pitch)
         self.cu = list(board.GetEnabledLayers().CuStack())
         self.shape = (len(self.cu), grid.height, grid.width)
-        self.usable = np.array([board.GetLayerType(l) != pcbnew.LT_POWER for l in self.cu])
+        self.sag = pitch ** 2 / 4
+        self.usable = np.array([l in (pcbnew.F_Cu, pcbnew.B_Cu) or board.GetLayerType(l) != pcbnew.LT_POWER for l in self.cu])
         self.detour = np.array([1.0 if l == pcbnew.F_Cu else 1.15 for l in self.cu])
         settings = board.GetDesignSettings()
         self.settings = settings.m_NetSettings
+        thinnest = max(fab["track"], settings.m_TrackMinWidth / MM, 0.15)
         self.drill_gap = settings.m_HoleToHoleMin / MM
         self.edge = max(settings.m_CopperEdgeClearance / MM, fab["edge"])
         self.nets, self.owners, self.used = {}, {}, {}
         self.history = np.zeros(self.shape, np.float32)
-        self.g = np.full(np.prod(self.shape), np.inf, np.float32)
+        self.g = np.full(np.prod(self.shape), np.inf)
         self.came = np.full(np.prod(self.shape), -1, np.int64)
         self.touched = np.empty(np.prod(self.shape), np.int64)
         poured = {}
@@ -59,14 +63,13 @@ class Router:
             info = board.FindNet(code)
             rule = self.settings.GetEffectiveNetClass(info.GetNetname())
             width = rule.GetTrackWidth() / MM
-            self.nets[code] = Net(code, info.GetNetname(), width, min(width, max(fab["track"], 0.15)),
+            self.nets[code] = Net(code, info.GetNetname(), width, min(width, thinnest),
                                   rule.GetClearance() / MM, rule.GetViaDiameter() / MM, rule.GetViaDrill() / MM,
                                   poured.get(code, set()))
         self.fixed = [*board.GetPads(), *board.GetTracks()]
         self.areas = [z for z in board.Zones() if z.GetIsRuleArea()]
         self.areas += [z for f in board.GetFootprints() for z in f.Zones() if z.GetIsRuleArea()]
-        self.graphics = [d for d in [*board.GetDrawings(), *(g for f in board.GetFootprints()
-                                                             for g in f.GraphicalItems())] if d.IsOnCopperLayer()]
+        self.graphics = [*board.GetDrawings(), *(g for f in board.GetFootprints() for g in f.GraphicalItems())]
 
     def mask(self, item, layer, grow):
         poly = pcbnew.SHAPE_POLY_SET()
@@ -109,10 +112,11 @@ class Router:
                 if item.IsOnLayer(layer):
                     code = item.GetNetCode()
                     gap = max(clearance, self.nets[code].clearance if code else 0)
-                    claim(level, self.mask(item, layer, half + gap), code or -1)
+                    claim(level, self.mask(item, layer, half + gap + self.sag / (half + gap)), code or -1)
+            opening = {pcbnew.F_Cu: pcbnew.F_Mask, pcbnew.B_Cu: pcbnew.B_Mask}.get(layer, layer)
             for item in self.graphics:
-                if item.IsOnLayer(layer):
-                    claim(level, self.mask(item, layer, half + clearance), -1)
+                if item.GetLayer() in (layer, opening):
+                    claim(level, self.mask(item, item.GetLayer(), half + clearance), -1)
             for area in self.areas:
                 banned = area.GetDoNotAllowVias() if kind == "via" else area.GetDoNotAllowTracks()
                 if banned and area.IsOnLayer(layer):
@@ -130,8 +134,7 @@ class Router:
         self.owners[key] = cells
         count = np.zeros(cells.shape, np.int16)
         for net in self.nets.values():
-            for path in net.paths:
-                self._count(count, key, net, path, 1)
+            self.tally(count, key, net, 1)
         self.used[key] = count
         return cells
 
@@ -140,25 +143,25 @@ class Router:
         found = [self.owner(kind, half, net.clearance) for kind, half in keys]
         return found, [self.used[kind, round(half, 3), round(net.clearance, 3)] for kind, half in keys]
 
-    def _count(self, count, key, net, path, sign):
-        """Add or remove the cells a path denies to tracks or vias of the size in key."""
+    def tally(self, count, key, net, sign):
+        """Add or remove the cells a net's copper denies to tracks or vias of the size in key."""
         kind, half, clearance = key
         gap = max(net.clearance, clearance) + half
+        gap += self.sag / gap
         marks = {}
-        for layer, a, b, width in path["runs"]:
-            level = 0 if kind == "via" else layer
-            mark = marks.setdefault(level, np.zeros(self.shape[1:], np.uint8))
-            stamp(mark, *a, *b, (gap + width / 2) / self.grid.pitch - 1e-6, 1)
-        for x, y in path["vias"]:
-            for level in range(count.shape[0]):
-                mark = marks.setdefault(level, np.zeros(self.shape[1:], np.uint8))
-                stamp(mark, x, y, x, y, (gap + net.via / 2) / self.grid.pitch - 1e-6, 1)
-        for level, mark in marks.items():
-            count[level] += sign * mark.astype(np.int16)
+        mark = lambda level: marks.setdefault(level, np.zeros(self.shape[1:], np.int16))
+        for path in net.paths:
+            for layer, a, b, width in path["runs"]:
+                stamp(mark(0 if kind == "via" else layer), *a, *b, (gap + width / 2) / self.grid.pitch - 1e-6, 1)
+            for spot in path["vias"]:
+                for level in range(count.shape[0]):
+                    stamp(mark(level), *spot, *spot, (gap + net.via / 2) / self.grid.pitch - 1e-6, 1)
+        for level, cells in marks.items():
+            count[level] += sign * cells
 
-    def apply(self, net, path, sign):
+    def apply(self, net, sign):
         for key, count in self.used.items():
-            self._count(count, key, net, path, sign)
+            self.tally(count, key, net, sign)
 
     def find_terminals(self, only):
         """Group each net's pads, copper and fills that already touch; every group is one terminal."""
@@ -183,12 +186,12 @@ class Router:
             for other in [*links.GetConnectedPads(item), *links.GetConnectedTracks(item)]:
                 if other.m_Uuid.AsString() in group:
                     parent[root(n)] = root(group[other.m_Uuid.AsString()])
-        for code, level, cells, inside in islands:
+        for *island, inside in islands:
             parent.append(len(parent))
-            me = len(parent) - 1
-            items.append((code, level, cells))
-            for n in inside(items):
-                parent[root(n)] = me
+            touching = inside(items)
+            items.append(tuple(island))
+            for n in touching:
+                parent[root(n)] = len(parent) - 1
         for net in self.nets.values():
             if net.code in only:
                 net.terminals = []
@@ -210,8 +213,9 @@ class Router:
             for i in range(fill.OutlineCount()):
                 area = pcbnew.SHAPE_POLY_SET(fill.Outline(i))
 
-                def inside(items, area=area, layer=layer, code=zone.GetNetCode()):
-                    return [n for n, item in enumerate(items) if not isinstance(item, tuple) and
+                def inside(items, area=area, layer=layer, level=self.cu.index(layer), code=zone.GetNetCode()):
+                    return [n for n, item in enumerate(items) if isinstance(item, tuple) and item[:2] == (code, level)
+                            and area.Collide(item[3], 0) or not isinstance(item, tuple) and
                             item.Type() != pcbnew.PCB_ZONE_T and item.GetNetCode() == code and item.IsOnLayer(layer)
                             and area.Collide(item.GetEffectiveShape(layer), 0)]
 
@@ -221,7 +225,7 @@ class Router:
                 y, x = np.nonzero(mask)
                 level = self.cu.index(layer)
                 cells = level * self.shape[1] * self.shape[2] + (y + rows.start) * self.shape[2] + x + columns.start
-                found.append((zone.GetNetCode(), level, cells, inside))
+                found.append((zone.GetNetCode(), level, cells, area, inside))
         return found
 
     def cells(self, item):
@@ -257,125 +261,136 @@ class Router:
                             close[i, rows, columns] |= mask
         return close
 
-    def connect(self, net, press, fanout):
-        """Join the net's terminals. A negative press treats other nets' copper as solid. Returns what stayed open."""
-        (wide, neck, via), (used, _, used_via) = self.maps(net)
+    def connect(self, net, press, stubs):
+        """Lay the net's missing stubs, then join its terminals. A negative press treats other nets as solid."""
+        (wide, neck, via), (used, neck_used, used_via) = self.maps(net)
         close = self.near(net)
         own_vias = via[0].copy()
         size = self.grid.pitch
-        plane = self.shape[1] * self.shape[2]
+        nothing = np.zeros(self.shape, bool)
 
-        def run(sources, targets, to_via):
-            path, marked = search(net.code, wide, neck, own_vias, close, used, used_via[0], self.history, sources,
+        def run(sources, targets, to_via=False):
+            path, marked = search(net.code, wide, neck, own_vias, close, used, neck_used, used_via[0], self.history, sources,
                                   targets, to_via, self.usable, press, VIA_COST / size, self.detour, self.g, self.came,
                                   self.touched)
             self.g[self.touched[:marked]] = np.inf
             self.came[self.touched[:marked]] = -1
             return path
 
-        def commit(path, end_via):
-            made = self.shape_path(net, path, wide, end_via)
-            for x, y in made["vias"]:
+        def reserve(vias):
+            for x, y in vias:
                 stamp(own_vias, x, y, x, y, (net.drill + self.drill_gap) / size, -1)
                 own_vias[y, x] = net.code
-            net.paths.append(made)
-            self.apply(net, made, 1)
 
-        nothing = np.zeros(self.shape, bool)
-        if fanout:
-            missed = 0
-            for item in fanout:
-                path = run(self.cells(item), nothing, True)
-                if len(path):
-                    commit(path, True)
-                missed += not len(path)
-            return missed
-        groups = [np.concatenate([self.cells(m) for m in members]) for members in net.terminals]
-        groups = [g for g in groups if len(g)]
-        if len(groups) < 2:
-            return 0
-        groups.sort(key=len)
-        joined, waiting, missed = groups[0], groups[1:], 0
+        def commit(path, pad=None, link=None):
+            net.paths.append(self.shape_path(net, path, (wide != 0) & (wide != net.code) | close & (used > 0), pad) | {"link": link, "era": net.era})
+            reserve(net.paths[-1]["vias"])
+
+        for path in net.paths:
+            reserve(path["vias"])
+        done = {id(path["pad"]) for path in net.paths}
+        for pad in stubs:
+            path = run(self.cells(pad), nothing, True) if id(pad) not in done else ()
+            if len(path):
+                commit(path, pad)
+        if net.poured and not net.era:
+            return
+        groups = {n: cells for n, cells in enumerate(np.concatenate([self.cells(m) for m in members])
+                                                     for members in net.terminals) if len(cells)}
+        for path in [p for p in net.paths if p["link"] and p["era"] == net.era]:
+            a, b = [next((n for n in groups if path["cells"][end] in groups[n]), None) for end in (0, -1)]
+            if a is None or b is None:
+                net.paths = [p for p in net.paths if p is not path]
+            elif a != b:
+                groups[a] = np.concatenate([groups[a], groups.pop(b), path["cells"]])
+        waiting = sorted(groups.values(), key=len)
+        joined = waiting.pop(0) if waiting else None
         while waiting:
             targets = nothing.copy()
             for cells in waiting:
                 targets.flat[cells] = True
-            path = run(joined, targets, False)
+            path = run(joined, targets)
             if not len(path):
-                missed += 1
-                joined = np.concatenate([waiting.pop(0)])
+                joined = waiting.pop(0)
                 continue
             hit = next(i for i, cells in enumerate(waiting) if path[-1] in cells)
-            commit(path, False)
+            commit(path, link=True)
             joined = np.concatenate([joined, waiting.pop(hit), path])
-        return missed
 
-    def shape_path(self, net, path, wide, end_via):
+    def shape_path(self, net, path, slim, pad):
         """Turn cells into straight runs (layer, start, end, width) and via positions."""
         plane, width = self.shape[1] * self.shape[2], self.shape[2]
         spots = [(int(c // plane), int(c % plane % width), int(c % plane // width)) for c in path]
-        flat = wide.ravel()
-        thin = [flat[c] not in (0, net.code) for c in path]
+        thin = slim.flat[path]
         runs, vias = [], []
-        for (a, b), slim in zip(zip(spots, spots[1:]), (p or q for p, q in zip(thin, thin[1:]))):
+        for (a, b), narrow in zip(zip(spots, spots[1:]), (p or q for p, q in zip(thin, thin[1:]))):
             if a[0] != b[0]:
                 vias.append(a[1:])
                 continue
-            size, last = net.neck if slim else net.width, runs[-1] if runs else None
+            size, last = net.neck if narrow else net.width, runs[-1] if runs else None
             if last and last[0] == a[0] and last[2] == a[1:] and last[3] == size and (
                     np.sign(last[2][0] - last[1][0]), np.sign(last[2][1] - last[1][1])) == (b[1] - a[1], b[2] - a[2]):
                 runs[-1] = (a[0], last[1], b[1:], size)
             else:
                 runs.append((a[0], a[1:], b[1:], size))
-        if end_via:
+        if pad:
             vias.append(spots[-1][1:])
-        return {"cells": path, "runs": runs, "vias": vias}
+        return {"cells": path, "thin": thin, "runs": runs, "vias": vias, "pad": pad}
 
-    def clashes(self, net):
-        """Number of cells where this net's copper sits too close to another net's."""
+    def clashes(self, net, press=0.0):
+        """The net's paths that sit too close to another net's copper; press makes those cells dearer."""
         _, (used, neck_used, used_via) = self.maps(net)
-        total = 0
+        found = []
         for path in net.paths:
-            counts = np.minimum(used.flat[path["cells"]], neck_used.flat[path["cells"]] + 1)
-            bad = path["cells"][counts > 1]
-            self.history.flat[bad] += 0.5
-            total += len(bad) + sum(int(used_via[0, y, x] > 1) for x, y in path["vias"])
-        return total
+            cells = path["cells"]
+            bad = cells[np.where(path["thin"], neck_used.flat[cells], used.flat[cells]) > 1]
+            self.history.flat[bad] += press / 10
+            if len(bad) or any(used_via[0, y, x] > 1 for x, y in path["vias"]):
+                found.append(path)
+        return found
 
-    def negotiate(self, jobs, deadline, rounds=60):
-        """jobs: {net code: pads to fan out to a pour, or None to join the net's terminals}."""
+    def negotiate(self, jobs, active, deadline):
+        """jobs: {net code: pads that need a stub to a pour}. Starts with the active nets and draws in what they hit."""
         span = {}
         for code in jobs:
             places = [p.GetPosition() for p in self.board.GetPads() if p.GetNetCode() == code]
             span[code] = max(p.x for p in places) - min(p.x for p in places) + max(p.y for p in places) - min(
                 p.y for p in places)
-        order = sorted(jobs, key=lambda code: (jobs[code] is None, span[code]))
-        press, active = 0.5, order
-        for _ in range(rounds):
+        order = sorted(jobs, key=lambda code: (not self.nets[code].poured, span[code]))
+        active = [code for code in order if code in active]
+        press, fewest, stale = 0.5, len(active), 0
+        while active and stale < 40 and time.time() < deadline:
             for code in active:
-                net = self.nets[code]
-                self.rip(net)
-                self.connect(net, press, jobs[code])
-            active = [code for code in order if self.clashes(self.nets[code])]
-            if not active or time.time() > deadline:
-                break
-            press = min(press * 1.5, 1e4)
+                if time.time() < deadline:
+                    net = self.nets[code]
+                    self.rip(net)
+                    self.connect(net, press, jobs[code])
+                    self.apply(net, 1)
+            active = [code for code in order if self.clashes(self.nets[code], press)]
+            stale = 0 if len(active) < fewest else stale + 1
+            fewest = min(fewest, len(active))
+            press = min(press * 1.5, 300)
         while active:
-            worst = max(active, key=lambda code: self.clashes(self.nets[code]))
+            worst = max(active, key=lambda code: len(self.clashes(self.nets[code])))
             self.rip(self.nets[worst])
+            self.apply(self.nets[worst], 1)
             active = [code for code in order if self.clashes(self.nets[code])]
         for code in order:
             net = self.nets[code]
-            if not net.paths:
+            if net.poured or not net.paths:
+                self.apply(net, -1)
                 self.connect(net, -1.0, jobs[code])
+                self.apply(net, 1)
 
     def rip(self, net):
-        for path in net.paths:
-            self.apply(net, path, -1)
-        net.paths = []
+        """Take up the net, or only the clashing parts of one that has a pour."""
+        bad = {id(path) for path in self.clashes(net)} if net.poured else None
+        self.apply(net, -1)
+        net.paths = [path for path in net.paths if net.poured and id(path) not in bad]
 
     def write(self):
-        """Draw the paths as tracks and vias."""
+        """Draw the paths as tracks and vias, and return them."""
+        made = []
         spot = lambda cell: pcbnew.VECTOR2I(*self.grid.spot(*cell))
         for net in self.nets.values():
             for path in net.paths:
@@ -387,8 +402,10 @@ class Router:
                     track.SetLayer(self.cu[layer])
                     track.SetNetCode(net.code)
                     self.board.Add(track)
+                    made.append(track)
                 for cell in path["vias"]:
-                    add_via(self.board, spot(cell), net)
+                    made.append(add_via(self.board, spot(cell), net))
+        return made
 
 
 def add_via(board, spot, net):
@@ -398,6 +415,7 @@ def add_via(board, spot, net):
     via.SetDrill(int(net.drill * MM))
     via.SetNetCode(net.code)
     board.Add(via)
+    return via
 
 
 def thermal_vias(router, only):
@@ -455,7 +473,83 @@ def explain(router, net):
     return "; ".join(notes) or "no path left between its pins; move parts apart, narrow it or add layers"
 
 
-def route(project: str, nets: list[str] | None = None, fresh: bool = False, seconds: float = 120) -> dict:
+def lay(board, fab, pitch, codes, deadline):
+    """Route everything open in these nets, then join the pieces their copper cut the pours into."""
+    fill_zones(board)
+    router = Router(board, fab, pitch)
+    router.find_terminals(codes)
+    jobs = {}
+    for code in codes:
+        net = router.nets[code]
+        jobs[code] = [pad for members in net.terminals for pad in members if is_pad(pad) and not pad.HasHole()
+                      and (len(net.poured) > 1 or not pad.IsOnLayer(*net.poured))
+                      and not any(is_via(m) and distance(m.GetPosition(), pad.GetPosition()) < 2 for m in members)
+                      ] if net.poured else []
+        if not jobs[code] and len(net.terminals) < 2:
+            del jobs[code]
+    active = jobs.keys()
+    for attempt in range(8):
+        router.negotiate(jobs, active, deadline)
+        made = router.write()
+        fill_zones(board)
+        poured = {code for code in codes if router.nets[code].poured}
+        router.find_terminals(poured)
+        active = {code for code in poured if len(router.nets[code].terminals) > 1}
+        if not active or time.time() > deadline or attempt == 7:
+            return made
+        for item in made:
+            board.Remove(item)
+        for code in active:
+            router.nets[code].era += 1
+            jobs.setdefault(code, [])
+
+
+def open_nets(board, fab, codes):
+    router = Router(board, fab, 0.1)
+    router.find_terminals(codes)
+    return router, {code: len(router.nets[code].terminals) - 1 for code in codes
+                    if len(router.nets[code].terminals) > 1}
+
+
+def make_room(board, fab, pitch, codes, laid, deadline):
+    """Take up this run's copper around each open connection and try those nets together, keeping what helps."""
+    for reach in (1.5, 3, 5, 8):
+        router, missing = open_nets(board, fab, codes)
+        if not missing or time.time() > deadline:
+            return
+        spots = [m.GetPosition() for code in missing for members in router.nets[code].terminals for m in members
+                 if is_pad(m) or is_via(m)]
+        crowd = {t.GetNetCode() for t in laid
+                 if any(t.HitTest(spot, int(reach * MM)) for spot in spots)} | missing.keys()
+        lifted = [t for t in laid if t.GetNetCode() in crowd]
+        for track in lifted:
+            board.Remove(track)
+        fresh = lay(board, fab, pitch, crowd, deadline)
+        if sum(open_nets(board, fab, codes)[1].values()) < sum(missing.values()):
+            laid = [t for t in laid if t not in lifted] + fresh
+            continue
+        for track in fresh:
+            board.Remove(track)
+        for track in lifted:
+            board.Add(track)
+        fill_zones(board)
+
+
+def feed_starved_pads(home, board):
+    """Join a pad solidly to its pour where KiCad finds too few thermal spokes."""
+    home.save(board)
+    report = home.out / "starved.json"
+    home.out.mkdir(parents=True, exist_ok=True)
+    run("pcb", "drc", "--severity-all", "--format", "json", "-o", report, home.pcb)
+    found = {i["uuid"] for v in json.loads(report.read_text(encoding="utf-8"))["violations"]
+             if v["type"] == "starved_thermal" for i in v["items"]}
+    for pad in board.GetPads():
+        if pad.m_Uuid.AsString() in found:
+            pad.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+    fill_zones(board)
+
+
+def route(project: str, nets: list[str] | None = None, fresh: bool = False, seconds: float = 180) -> dict:
     """Route the board. By default finishes only what is open and keeps all copper already there.
     nets limits the work to those nets. fresh takes up their unlocked copper first and lays it again.
     Reports each connection it could not make, and why."""
@@ -473,49 +567,22 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     started = time.time()
     deadline = started + seconds
     fab = FABS[home.spec.get("fab", "jlcpcb")]
+    router = Router(board, fab, 1.0)
+    thermal_vias(router, codes)
     box = frame(board)
-    cells = box.GetWidth() / MM * box.GetHeight() / MM * board.GetCopperLayerCount()
-    pitch = 0.05 if cells < 25_000 else 0.1
-    fill_zones(board)
-    thermal_vias(Router(board, fab, 1.0), codes)
-    router = Router(board, fab, pitch)
-    router.find_terminals(codes)
-    jobs = {}
-    for code in codes:
-        net = router.nets[code]
-        if net.poured:
-            lone = [pad for members in net.terminals for pad in members if is_pad(pad) and not pad.HasHole()
-                    and not any(is_via(m) and distance(m.GetPosition(), pad.GetPosition()) < 2 for m in members)]
-            if lone:
-                jobs[code] = lone
-        elif len(net.terminals) > 1:
-            jobs[code] = None
-    router.negotiate(jobs, deadline)
-    router.write()
-    fill_zones(board)
-    for _ in range(3):
-        router = Router(board, fab, pitch)
-        router.find_terminals(codes)
-        split = {code: None for code in codes if len(router.nets[code].terminals) > 1}
-        if not split:
-            break
-        router.negotiate(split, deadline, rounds=1)
-        router.write()
-        fill_zones(board)
-    open_nets = {}
-    router = Router(board, fab, pitch)
-    router.find_terminals(codes)
-    for code in codes:
-        net = router.nets[code]
-        if len(net.terminals) > 1:
-            open_nets[net.name] = explain(router, net)
+    size = box.GetWidth() / MM * box.GetHeight() / MM * board.GetCopperLayerCount()
+    finest = min(net.width + net.clearance for net in router.nets.values())
+    pitch = 0.05 if size < 5_000 else 0.1 if finest < 0.6 else 0.15
+    laid = lay(board, fab, pitch, codes, deadline)
+    make_room(board, fab, pitch, codes, laid, deadline)
+    feed_starved_pads(home, board)
     home.save(board)
+    router, missing = open_nets(board, fab, codes)
     tracks = [t for t in board.GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
-    narrow = sorted({t.GetNetname() for t in tracks
-                     if t.GetWidth() / MM < router.nets[t.GetNetCode()].width - 0.001} if tracks else [])
-    return {"open": open_nets, "tracks_mm": round(sum(t.GetLength() for t in tracks) / MM, 1),
-            "vias": len(board.GetTracks()) - len(tracks), "narrowed_beside_pins": narrow,
-            "seconds": round(time.time() - started, 1)}
+    narrow = {t.GetNetname() for t in tracks if t.GetWidth() / MM < router.nets[t.GetNetCode()].width - 0.001}
+    return {"open": {router.nets[code].name: explain(router, router.nets[code]) for code in missing},
+            "tracks_mm": round(sum(t.GetLength() for t in tracks) / MM, 1), "vias": len(board.GetTracks()) - len(tracks),
+            "narrowed_beside_pins": sorted(narrow), "seconds": round(time.time() - started, 1)}
 
 
 TOOLS = [route]
