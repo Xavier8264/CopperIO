@@ -15,6 +15,7 @@ import pcbnew
 import pypdfium2
 from PIL import ImageOps
 
+from .checks import signed
 from .history import project_files, version_of
 from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, run, size_mm
 
@@ -156,7 +157,7 @@ def unfinished(home, board, report):
     """Why these files are only a draft."""
     run("pcb", "drc", "--format", "json", "--severity-error", "-o", report, home.pcb)
     found = json.loads(report.read_text(encoding="utf-8"))
-    reasons = []
+    reasons = [] if signed(home.pro) else ["the board is not signed off; approve the release step"]
     if found["unconnected_items"]:
         reasons.append(f"{len(found['unconnected_items'])} connections are not routed")
     if found["violations"]:

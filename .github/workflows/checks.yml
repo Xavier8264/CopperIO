@@ -21,3 +21,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -q -t copperio .
       - run: docker run --rm --entrypoint python -w /src copperio -m pytest -q -p no:cacheprovider
+  kicad-windows:
+    runs-on: windows-2022
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          choco install kicad -y --no-progress > /dev/null || true
+          PY=$(ls -d "/c/Program Files/KiCad/"*/bin/python.exe | tail -1)
+          "$PY" -m pip install -q --user ".[test]"
+          "$PY" -m pytest -q -p no:cacheprovider

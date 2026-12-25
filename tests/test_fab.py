@@ -9,6 +9,8 @@ from copperio import fab
 from copperio.kicad import Project, fill_zones, outline, run
 from copperio.parts import footprint
 
+UNSIGNED = "the board is not signed off; approve the release step"
+
 
 def mm(x, y):
     return pcbnew.VECTOR2I_MM(float(x), float(y))
@@ -87,7 +89,7 @@ def errors(pcb, report):
 
 def test_factory_zip_is_complete(project):
     found = fab.export_factory(str(project.dir))
-    assert found["draft_because"] == [] and found["factory_cannot_make"] == []
+    assert found["draft_because"] == [UNSIGNED] and found["factory_cannot_make"] == []
     assert found["order_as"]["size_mm"] == pytest.approx([40, 30], abs=0.1)
     assert found["parts_without_LCSC"] == ["R1", "D1"] or found["parts_without_LCSC"] == ["D1", "R1"]
     names = set(zipfile.ZipFile(found["zip"]).namelist())
@@ -95,6 +97,12 @@ def test_factory_zip_is_complete(project):
     assert {"gtl", "gbl", "gts", "gbs", "gto", "gbo", "gm1", "drl", "xml", "ipc", "pdf", "step", "glb",
             "dxf"} <= kinds
     assert {"fab/bom.csv", "fab/cpl.csv", "fab/gerbers.zip", "fab/product/kicad.zip"} <= names
+
+
+def test_signed_board_is_no_draft(project, monkeypatch):
+    monkeypatch.setattr(fab, "signed", lambda path: True)
+    found = fab.export_factory(str(project.dir))
+    assert found["draft_because"] == [] and "DRAFT" not in found["zip"]
 
 
 def test_placements_follow_each_factory(project):
