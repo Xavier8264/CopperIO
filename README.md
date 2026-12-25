@@ -1,0 +1,116 @@
+# CopperIO
+
+Design and verify circuit boards with your own AI assistant. CopperIO is a free, open source, headless tool on top of
+KiCad: it gives an assistant the tools to go from a brief to factory files, and it checks the work with code instead of
+taking the assistant's word for it.
+
+![RP2040 board placed and routed by CopperIO](docs/rp2040.jpg)
+
+*The board in [examples/rp2040.json](examples/rp2040.json): 40 parts on two layers, placed and routed by CopperIO, with
+no errors in KiCad's design rule check or CopperIO's own. `check` still warns about its USB pair (uneven lengths, gaps in
+the ground below) and about silkscreen close to pads. It has not been built.*
+
+## What it does
+
+| Step | Tools |
+|---|---|
+| Brief and facts, with looked-up sources | `spec` |
+| Real parts, live stock and prices, new parts from a datasheet | `search_parts` `search_library` `pinout` `create_part` `bom` |
+| Schematic, placement, routing, silkscreen | `schematic` `place` `route` `silkscreen` `view` |
+| Checks: KiCad ERC and DRC, factory limits, circuit and layout mistakes, parts | `check` `dismiss` `review` |
+| Simulation: circuit, power, copper, heat | `simulate_circuit` `simulate_power` `simulate_copper` `simulate_heat` |
+| Case round the board, with fit checks: STEP, STL, DXF | `make_case` `view_case` |
+| Firmware from the board's wiring: build, run on an emulated chip, flash | `make_firmware` `build_firmware` `run_firmware` `flash_firmware` |
+| Factory files for JLCPCB and PCBWay, panels | `export_factory` `panelize` |
+| Existing designs: KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD | `import_design` |
+| Approval and history | `status` `approve` `versions` `diff_versions` `restore_version` `undo` `redo` |
+
+Everything is an ordinary KiCad project. Open it in KiCad at any time, change it, and carry on.
+
+## How it keeps the assistant honest
+
+No tool can promise that an AI never makes things up. CopperIO is built so that made-up facts do not pass as checked ones:
+
+- KiCad and CopperIO's own rules decide whether a check passes. The assistant cannot mark one as passed.
+- A number from a datasheet needs the document, the page and the exact words. CopperIO opens the document and looks them up.
+- Pin names of a new part are refused when they are not in its datasheet. Part numbers are compared with the live catalogue.
+- What could not be confirmed is listed as `unverified`, and a check that could not run as `not_run`. Neither counts as a pass.
+- Each step waits until you approve the one before. Where the client supports it, the question goes to you directly.
+- Factory files are marked `DRAFT` until the board has had an independent review and you have signed it off.
+
+A clean report means those checks passed. It does not mean the board works: look it over and build a prototype.
+
+## Measured
+
+- [Fault benchmark](benchmark/RESULTS.md): mistakes put into working boards. On 25 the checks had not seen, CopperIO
+  caught 13 at first and KiCad alone 8.
+- [False alarms](benchmark/REAL_BOARDS.md): what the checks said about boards other people published.
+- [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed and routed again.
+
+These also show where CopperIO falls short.
+
+## Install
+
+You need KiCad 9 or 10 (KiCad 11 drops the Python interface CopperIO uses) and an assistant that speaks MCP, such as
+Claude Code, Claude Desktop, Cursor or VS Code.
+
+**Linux**, using the system's Python so that it finds KiCad:
+
+```sh
+pipx install --system-site-packages "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
+claude mcp add copperio -- copperio
+```
+
+**Windows**, using the Python that comes with KiCad:
+
+```powershell
+$py = "C:\Program Files\KiCad\10.0\bin\python.exe"
+& $py -m pip install --user "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
+claude mcp add copperio -- $py -m copperio
+```
+
+**macOS and anything else**, with Docker (KiCad for macOS brings a Python that is too old):
+
+```sh
+docker build -t copperio "https://github.com/Xavier8264/CopperIO.git"
+claude mcp add copperio -- docker run -i --rm -v "$PWD:/work" copperio
+```
+
+`case` and `firmware` are optional extras for the tools of those names. Cases also need KiCad's 3D models
+(`kicad-packages3d` on Debian and Ubuntu).
+
+For other clients, add the same command to their MCP settings:
+
+```json
+{"mcpServers": {"copperio": {"command": "copperio"}}}
+```
+
+Then ask, for example: *Design a USB-C temperature logger with an RP2040, 50 x 32 mm, for JLCPCB.* Or: *Check the board in
+this folder.*
+
+Every tool is also a command: `copperio check my-board`, `copperio route my-board`, `copperio --help`.
+
+## Check boards on GitHub
+
+```yaml
+- uses: actions/checkout@v4
+- uses: Xavier8264/CopperIO@main
+  with: {projects: hardware/my-board, fab: jlcpcb}
+```
+
+## Limits
+
+- Schematics connect parts by net labels, not drawn wires.
+- The router suits boards of a few hundred pads. Dense ones can end with open connections, which it names with the reason.
+- Differential pairs run side by side but are not length matched; `check` reports the difference.
+- `search_parts` covers JLCPCB/LCSC, and Mouser with a `MOUSER_API_KEY`.
+- EAGLE and PADS imports need KiCad 10.
+- The tests run on Linux with KiCad 9 and 10 and on Windows. The Docker image has not been tried on a Mac, and of the
+  chip emulators only the ATmega one was tried on Windows.
+- Nobody has built a board, printed a case or flashed a chip made with CopperIO yet.
+
+CopperIO was inspired by [Cuprio](https://cuprio.dev), a hosted product. It is not connected with it and shares no code.
+
+## License
+
+GPL-3.0-or-later, because it links KiCad's `pcbnew`.

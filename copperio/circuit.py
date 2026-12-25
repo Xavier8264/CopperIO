@@ -1,0 +1,378 @@
+"""Circuit mistakes that ERC cannot see, found in the netlist."""
+import json
+import re
+from pathlib import Path
+
+from .evidence import proven
+from .kicad import finding, is_ground, nets_of, number, pins_named
+
+CHIPS = json.loads((Path(__file__).parent / "chips.json").read_text(encoding="utf-8"))
+VOLTAGE = re.compile(r"(?:VCC|VDD|V)?_?\+?(\d+)(?:V(\d+)|\.(\d+)V?|V)(?:A|D|_?(?:AON|SYS|IN|OUT|USB|BUS|REG|MCU|IO))?")
+SUPPLY = re.compile(r"\+.*|(V_?(CC|DD|BAT|IN|SYS|BUS|USB)|AVCC|AVDD|DVDD|IOVDD|USB_?VBUS)\w*")
+CROSSED = [({"SDA", "SDI"}, {"SCL", "SCK", "SCLK"}), ({"D+", "DP"}, {"D-", "DM", "DN"}), ({"CANH"}, {"CANL"}),
+           ({"MISO"}, {"MOSI"})]
+OUTPUTS = {"output", "bidirectional", "tri_state"}
+
+
+class Circuit:
+    def __init__(self, parts, spec):
+        self.parts = {ref: part for ref, part in parts.items() if not part["dnp"]}
+        self.nets = nets_of(self.parts)
+        self.known = {}
+        for pin, volts in spec.get("sources", {}).items():
+            self.name_voltage(*pin.split(".", 1), volts.get("volts") if isinstance(volts, dict) else volts)
+        for ref, outputs in spec.get("regulators", {}).items():
+            for regulator in outputs if isinstance(outputs, list) else [outputs]:
+                self.name_voltage(ref, regulator.get("output", ""), regulator.get("volts"))
+
+    def name_voltage(self, ref, pin, volts):
+        pins = self.parts.get(ref, {}).get("pins", {})
+        self.known |= {pins[n]["net"]: volts for n in pins_named(pins, str(pin)) if volts}
+
+    def kind(self, ref):
+        """R, C, L, D, Q, Y, J or U, whatever prefix the designer used."""
+        prefix = re.match(r"[A-Z]*", ref)[0]
+        return {"RN": "R", "FB": "L", "LED": "D", "X": "Y", "P": "J", "CN": "J", "USB": "J", "IC": "U",
+                "JP": "SW", "SB": "SW", "S": "SW"}.get(prefix, prefix)
+
+    def volts(self, net):
+        if net in self.known:
+            return self.known[net]
+        name = net.rsplit("/", 1)[-1].upper()
+        if is_ground(net):
+            return 0
+        match = VOLTAGE.fullmatch(name)
+        if match:
+            return float(f"{match[1]}.{match[2] or match[3] or 0}")
+        return 5 if re.fullmatch(r"(USB_?)?VBUS|VUSB", name) else None
+
+    def is_supply(self, net):
+        if is_ground(net):
+            return False
+        return bool(self.volts(net)) or bool(SUPPLY.fullmatch(net.rsplit("/", 1)[-1].upper()))
+
+    def pin(self, node):
+        return self.parts[node[0]]["pins"][node[1]]
+
+    def chip(self, ref):
+        return f"{self.parts[ref]['symbol'].split(':')[-1]} {self.parts[ref]['value']}"
+
+    def roles(self, ref, pin):
+        """Fixed functions that a chip's pin has but its symbol may not name."""
+        return [rule["role"] for rule in CHIPS if "role" in rule and self.kind(ref) == "U"
+                and re.search(rule["chip"], self.chip(ref), re.I)
+                and re.fullmatch(rule["pin"], self.parts[ref]["pins"][pin]["name"])]
+
+    def on(self, net, kind):
+        return list(dict.fromkeys(ref for ref, _ in self.nets.get(net, ()) if self.kind(ref) == kind))
+
+    def across(self, net, kind):
+        """(ref, net on the other side) for every part of a kind that touches a net."""
+        return [(ref, other) for ref in self.on(net, kind)
+                for other in {p["net"] for p in self.parts[ref]["pins"].values()} - {net}]
+
+    def reach(self, net):
+        """Nets joined to this one through resistors, without passing through a supply or ground."""
+        found, queue = {net}, [net]
+        while queue:
+            here = queue.pop()
+            if here != net and (is_ground(here) or self.is_supply(here)):
+                continue
+            fresh = {other for _, other in self.across(here, "R")} - found
+            found |= fresh
+            queue += fresh
+        return found - {net}
+
+    def pulled(self, net, up=True):
+        return any(self.is_supply(n) if up else is_ground(n) for n in self.reach(net) | {net})
+
+    def supplies(self, ref):
+        """Known voltages on a chip's power pins."""
+        return {v for p in self.parts[ref]["pins"].values()
+                if p["type"].startswith("power_in") and (v := self.volts(p["net"]))}
+
+    def capacitors(self, net):
+        """Capacitors from this net to ground, or to a net that some chip has on its ground pin."""
+        return [ref for ref, other in self.across(net, "C")
+                if is_ground(other) or any(self.pin(node)["name"] == "GND" for node in self.nets[other])]
+
+    def crystals(self):
+        """The two signal nets of every crystal; oscillators with a supply pin are left out."""
+        found = {}
+        for ref in filter(lambda r: self.kind(r) == "Y", self.parts):
+            pins = [p for p in self.parts[ref]["pins"].values() if not is_ground(p["net"])]
+            ends = sorted({p["net"] for p in pins if not p["net"].startswith("unconnected-")})
+            if len(ends) == 2 and all(p["type"] == "passive" for p in pins) and not any(map(self.is_supply, ends)):
+                found[ref] = ends
+        return found
+
+    def describe(self, node, net):
+        ref, pin = node
+        part = self.parts[ref]
+        if len(part["pins"]) == 2:
+            far = [p["net"] for n, p in part["pins"].items() if n != pin]
+            return f"{ref} {part['value']} to {far[0]}"
+        return f"{ref}.{pin} {part['pins'][pin]['name']}".rstrip()
+
+
+def crossed_pairs(c):
+    """A line named for one signal of a pair on a pin named for the other."""
+    for net in c.nets:
+        names = [net.rsplit("/", 1)[-1], *(c.pin(n)["name"] for n in c.nets[net]),
+                 *(role for ref, pin in c.nets[net] for role in c.roles(ref, pin))]
+        words = {word.rstrip("0123456789") for name in names for word in re.findall(r"[A-Z0-9]+[+-]?", name.upper())}
+        for one, other in CROSSED:
+            if words & one and words & other:
+                yield finding("warning", "crossed_pair", f"{net} joins {'/'.join(sorted(words & one))} to "
+                              f"{'/'.join(sorted(words & other))}; the two lines may be swapped",
+                              dict(c.nets[net]), [net])
+
+
+def regulator_voltage(c):
+    """A fixed regulator whose part number states another voltage than the rail it feeds."""
+    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+        part = c.parts[ref]
+        stated = re.search(r"-(\d\.\d)$", part["value"])
+        for net in {p["net"] for p in part["pins"].values() if p["type"] == "power_out"}:
+            volts = c.volts(net)
+            if stated and volts and abs(volts - float(stated[1])) > 0.05 * volts:
+                yield finding("error", "regulator_voltage", f"{ref} {part['value']} feeds {net}", [ref], [net])
+
+
+def supply_pins(c):
+    """Pins whose own name contradicts the net they are on."""
+    for ref, part in c.parts.items():
+        returns = {p["net"] for p in part["pins"].values() if p["name"].upper() in ("GND", "AGND", "DGND", "PGND")}
+        shifted = any(not is_ground(net) and not c.is_supply(net) for net in returns)
+        for pin in part["pins"].values():
+            net = pin["net"]
+            if is_ground(net) and not shifted and re.fullmatch(
+                    r"\+?(VCC|VDD|VBUS|VBAT|3V3|5V)", pin["name"].upper()) or net in returns and c.is_supply(net):
+                yield finding("error", "supply_reversed", f"{ref} {pin['name']} is on {net}", [ref], [net])
+        fed = {p["net"] for p in part["pins"].values() if p["type"] == "power_out"}
+        for net in fed & {p["net"] for p in part["pins"].values() if re.fullmatch("VIN?|IN", p["name"].upper())}:
+            yield finding("error", "regulator_loop", f"The input and output of {ref} are both on {net}", [ref], [net])
+
+
+def polarity(part):
+    """Nets on the anode and cathode of a two-pin diode, or None."""
+    ends = {p["name"]: p["net"] for p in part["pins"].values()}
+    return (ends["A"], ends["K"]) if ends.keys() == {"A", "K"} else None
+
+
+def supply_capacitors(c):
+    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+        wanted = {}
+        for number_, pin in c.parts[ref]["pins"].items():
+            if pin["type"] in ("power_in", "power_out") and pin["name"] != "FB" and pin["net"] and not is_ground(
+                    pin["net"]):
+                wanted.setdefault(pin["net"], []).append(pin["name"] or number_)
+        for net, names in wanted.items():
+            if not c.capacitors(net) and not c.on(net, "L") and not net.startswith("unconnected-"):
+                yield finding("warning", "no_decoupling", f"{ref} {'/'.join(dict.fromkeys(names))} on {net} has no "
+                              "capacitor to ground", [ref], [net],
+                              fix="Add the datasheet's value, often 100 nF, at the pin")
+
+
+def transistor_gates(c):
+    for ref in filter(lambda r: c.kind(r) == "Q", c.parts):
+        pins = c.parts[ref]["pins"].values()
+        source = {p["net"] for p in pins if p["name"].startswith("S")}
+        drain = {p["net"] for p in pins if p["name"].startswith("D")}
+        if any(map(is_ground, drain)) and not any(map(is_ground, source)):
+            yield finding("warning", "transistor_backwards", f"{ref} has its drain on ground, so an N-channel part "
+                          "conducts through its body diode at all times", [ref], source)
+        for gate in {p["net"] for p in pins if re.fullmatch(r"G\d?", p["name"])}:
+            nets = c.reach(gate) | {gate}
+            others = [node for net in nets if not is_ground(net) and not c.is_supply(net)
+                      for node in c.nets.get(net, ()) if node[0] != ref and c.kind(node[0]) not in ("R", "C")]
+            held = nets & source or any(is_ground(n) or c.is_supply(n) for n in nets)
+            if not others and not held:
+                yield finding("error", "floating_gate", f"Nothing drives the gate of {ref}", [ref], [gate])
+            elif not held and not any(c.pin(node)["type"] in ("output", "power_out") for node in others):
+                yield finding("warning", "gate_without_pull", f"The gate of {ref} floats until its driver starts",
+                              [ref], [gate], fix="Add a resistor from gate to source, for example 100k")
+
+
+def i2c(c):
+    for net, nodes in c.nets.items():
+        named = re.search(r"(^|[^A-Z])(SDA|SCL)\d?$", net.upper()) or any(
+            re.search(r"\b(SDA|SCL)\b", c.pin(n)["name"].upper()) for n in nodes)
+        users = [n[0] for n in nodes if c.kind(n[0]) in ("U", "J")]
+        if named and not re.search("SPI|MOSI|MISO|SCL?K", net.upper()) and len(set(users)) > 1 and not c.pulled(net):
+            yield finding("warning", "i2c_without_pullup", f"I2C line {net} has no pull-up resistor", users, [net],
+                          fix="Add 2.2k to 10k to the bus supply")
+
+
+def usb_c(c):
+    for ref, part in c.parts.items():
+        cc = {p["name"]: p["net"] for p in part["pins"].values() if p["name"] in ("CC1", "CC2")}
+        if c.kind(ref) != "J" or len(cc) < 2:
+            continue
+        if cc["CC1"] == cc["CC2"]:
+            yield finding("error", "usb_c_cc_joined", f"CC1 and CC2 of {ref} are joined; e-marked cables give no power",
+                          [ref], [cc["CC1"]], fix="Give each CC pin its own 5.1k to ground")
+            continue
+        for name, net in cc.items():
+            grounded = [r for r, far in c.across(net, "R") if is_ground(far)]
+            values = [number(c.parts[r]["value"]) or 0 for r in grounded]
+            if grounded and not any(4590 <= v <= 5610 for v in values):
+                yield finding("error", "usb_c_cc_value", f"{ref} {name} needs 5.1k to ground, not "
+                              f"{c.parts[grounded[0]]['value']}", [ref, *grounded], [net])
+            elif not grounded and not c.on(net, "U") and not c.pulled(net):
+                yield finding("error", "usb_c_cc_open", f"{ref} {name} has no 5.1k to ground, so a USB-C source "
+                              "gives no power", [ref], [net], fix="Add 5.1k from the pin to ground")
+
+
+def crystals(c):
+    for ref, ends in c.crystals().items():
+        bare = [net for net in ends if not c.capacitors(net)]
+        if bare:
+            yield finding("warning", "crystal_load", f"Crystal {ref} has no load capacitor on {' or '.join(bare)}",
+                          [ref], bare, fix="Add load capacitors unless the chip has them inside")
+        large = [cap for net in ends for cap in c.capacitors(net) if (number(c.parts[cap]["value"]) or 0) > 1e-10]
+        if large:
+            yield finding("warning", "crystal_load", f"{', '.join(large)} on crystal {ref} exceed 100 pF, so it may "
+                          "not start", [ref, *large], ends, fix="Use the crystal's load capacitance, often 10 to 30 pF")
+
+
+def sinks(c, ref, net):
+    """Whether a transistor pulls this net to ground."""
+    ends = {p["name"][:1]: p["net"] for p in c.parts[ref]["pins"].values()}
+    return any(ends.get(top) == net and is_ground(ends.get(bottom, "")) for top, bottom in ("DS", "CE"))
+
+
+def led_current(c, ends):
+    """Amps through an LED fed by one resistor from a known supply, or from a chip on one; 0 when unknown."""
+    for ref, far in (found for net in ends if not (is_ground(net) or c.is_supply(net)) for found in c.across(net, "R")):
+        ohms = number(c.parts[ref]["value"])
+        volts = [v for v in (c.volts(end) for end in (*ends, far)) if v]
+        volts += [v for u in c.on(far, "U") for v in c.supplies(u)]
+        if ohms is not None and volts:
+            return max(0, max(volts) - 1.8) / max(ohms, 0.1)
+    return 0
+
+
+def diodes(c):
+    for ref, part in c.parts.items():
+        ends = polarity(part) if c.kind(ref) == "D" else None
+        if not ends:
+            continue
+        anode, cathode = ends
+        led = "LED" in (part["symbol"] + part["value"] + part["footprint"]).upper()
+        if c.is_supply(anode) and is_ground(cathode):
+            yield finding("error", "diode_short", f"{ref} conducts straight from {anode} to ground" + (
+                " with no series resistor" if led else "; it is probably reversed"), [ref], ends)
+        elif not led and c.is_supply(anode) and any(sinks(c, q, cathode) for q in c.on(cathode, "Q")):
+            yield finding("error", "diode_short", f"{ref} shorts {anode} to ground when "
+                          f"{', '.join(c.on(cathode, 'Q'))} turns on; it is probably reversed", [ref], ends)
+        elif led and is_ground(anode) and (c.is_supply(cathode) or c.pulled(cathode)):
+            yield finding("error", "led_reversed", f"LED {ref} is reversed and never lights", [ref], ends)
+        elif led and (amps := led_current(c, ends)) > 0.03:
+            yield finding("warning", "led_current", f"LED {ref} would draw about {amps * 1000:.0f} mA", [ref], ends,
+                          fix="Use a larger series resistor, or confirm the LED and its driver allow this")
+        elif led and not any(c.on(net, "R") for net in ends if not (is_ground(net) or c.is_supply(net))):
+            yield finding("warning", "led_without_resistor", f"LED {ref} has no series resistor", [ref], ends,
+                          fix="Add one unless its driver limits the current")
+
+
+def rating(part):
+    """A capacitor's voltage rating from its value or a voltage field, None when the files do not say."""
+    texts = [part["value"], *(v for k, v in part["fields"].items() if "volt" in k.lower())]
+    return next((float(m[1]) for text in texts if (m := re.search(r"(\d+(?:\.\d+)?)\s*V", text))), None)
+
+
+def capacitor_stress(c):
+    for ref in filter(lambda r: c.kind(r) == "C", c.parts):
+        part = c.parts[ref]
+        if len(part["pins"]) != 2:
+            continue
+        first, second = (p["net"] for _, p in sorted(part["pins"].items()))
+        polar = "Polarized" in part["symbol"] or "CP_" in part["footprint"]
+        if polar and is_ground(first) and c.is_supply(second):
+            yield finding("error", "capacitor_reversed", f"Polarized capacitor {ref} has its + pin on ground", [ref],
+                          [first, second])
+        volts = c.volts(first), c.volts(second)
+        rated = rating(part)
+        if None in volts or not rated:
+            continue
+        seen = abs(volts[0] - volts[1])
+        if seen > 0.8 * rated:
+            over = seen > rated
+            yield finding("error" if over else "warning", "capacitor_voltage", f"{ref} is rated {rated:g} V and "
+                          f"sees {seen:g} V", [ref], [first, second], fix="Use a rating of at least twice the voltage")
+
+
+def logic_levels(c):
+    for net, nodes in c.nets.items():
+        if is_ground(net) or c.is_supply(net):
+            continue
+        chips = {n[0]: s for n in nodes if c.kind(n[0]) == "U" and (s := c.supplies(n[0]))
+                 and not c.pin(n)["type"].startswith("power")}
+        rails = {c.volts(far): ref for ref, far in c.across(net, "R") if c.volts(far)}
+        for low, supply in chips.items():
+            top = max(supply) + 0.4
+            high = [ref for ref, other in chips.items() if min(other) > top and any(
+                n[0] == ref and c.pin(n)["type"] in OUTPUTS for n in nodes)]
+            source = high[0] if high else next((ref for volts, ref in rails.items() if volts > top), None)
+            if source:
+                yield finding("warning", "logic_level", f"{source} can put a higher voltage on {net} than {low}'s "
+                              f"{max(supply):g} V supply", [source, low], [net],
+                              fix="Shift the level, or confirm the pin tolerates it")
+
+
+def chip_rules(c):
+    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+        for rule in CHIPS:
+            if "need" not in rule or not re.search(rule["chip"], c.chip(ref), re.I):
+                continue
+            for pin in c.parts[ref]["pins"].values():
+                if re.fullmatch(rule["pin"], pin["name"]) and not meets(c, ref, pin["net"], rule):
+                    yield finding(rule["severity"], "chip_rule", f"{ref} {pin['name']}: {rule['why']}", [ref],
+                                  [pin["net"]], fix=f"See {rule['source']}")
+
+
+def meets(c, ref, net, rule):
+    need = rule["need"]
+    if need == "ground":
+        return is_ground(net)
+    if need == "driven":
+        return len(c.nets.get(net, ())) > 1
+    if need == "pullup":
+        return c.pulled(net) or c.on(net, "U") != [ref]
+    if need == "capacitor":
+        return any((number(c.parts[r]["value"]) or 0) >= rule["least"] for r in c.capacitors(net))
+    low, high = rule["ohms"]
+    return not c.on(net, "J") and (len(c.nets.get(net, ())) < 2 or any(
+        low <= (number(c.parts[r]["value"]) or 0) <= high for r in c.on(net, "R")))
+
+
+RULES = [supply_capacitors, supply_pins, crossed_pairs, regulator_voltage, transistor_gates, i2c, usb_c, crystals,
+         diodes, capacitor_stress, logic_levels, chip_rules]
+
+
+def inspect(design):
+    if not design.parts:
+        return [finding("warning", "not_run", "The circuit checks did not run: the design has no parts")]
+    return [found for rule in RULES for found in rule(design)]
+
+
+def unverified(c, spec):
+    """What the files do not say, so no check could confirm it."""
+    chips = [r for r in c.parts if c.kind(r) in ("U", "Q")]
+    supplies = {p["net"] for r in chips for p in c.parts[r]["pins"].values() if p["type"].startswith("power_in")}
+    drawn = [r for r in c.parts if c.parts[r]["symbol"].startswith("local:")]
+    unrated = [r for r in c.parts if c.kind(r) == "C" and not rating(c.parts[r])]
+    unordered = [r for r in c.parts if c.kind(r) not in ("H", "TP", "SW", "") and not any(
+        c.parts[r]["fields"].get(k) for k in ("LCSC", "MPN", "Manufacturer Part Number", "Mfr. Part #"))]
+    stated = [f"{kind}.{key}" for kind in ("sources", "loads", "regulators") for key in spec.get(kind, {})]
+    told = [key for key, claim in spec.get("evidence", {}).items() if claim == "the user"]
+    lists = {"No order number, so the real part is unknown": unordered,
+             "No voltage rating, so stress was not checked": unrated,
+             "Supply voltage unknown; add it to the spec's sources or regulators": sorted(
+                 n for n in supplies if c.volts(n) is None and not n.startswith("unconnected-")),
+             "No datasheet link": [r for r in chips if "http" not in c.parts[r]["fields"].get("Datasheet", "")],
+             "Pins and pads were typed in from a datasheet; compare them with its drawing": drawn,
+             "Stated in the spec without evidence that was found": [k for k in stated if k not in proven(spec)],
+             "Stated by the user, says the assistant": told}
+    return [f"{why}: {', '.join(names)}" for why, names in lists.items() if names]

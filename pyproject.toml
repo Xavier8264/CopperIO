@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "copperio"
+version = "0.1.0"
+description = "Headless PCB design and verification for AI assistants, built on KiCad"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2", "numba", "numpy", "olefile", "pillow", "pypdf", "pypdfium2", "scipy", "svgelements"]
+
+[project.optional-dependencies]
+case = ["build123d"]
+firmware = ["platformio"]
+test = ["copperio[case,firmware]", "pytest"]
+ibom = ["InteractiveHtmlBom"]
+
+[project.scripts]
+copperio = "copperio.server:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
