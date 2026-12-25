@@ -10,11 +10,10 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import pcbnew
-
 from . import drawing
 from .history import new_net, project_files, snapshot
-from .kicad import FIELDS, MAJOR, MM, Project, board_netlist, edges, library_table, net_count, run, size_mm, standard
+from .kicad import (FIELDS, MAJOR, MM, Project, board_netlist, edges, library_table, net_count, pcbnew, run, size_mm,
+                    standard)
 from .spec import record
 
 LIBRARY = "imported"
@@ -112,7 +111,7 @@ def easyeda_pro(path, work, wanted):
 
 def convert(kind, source, target):
     """Run KiCad's importer in its own process, because it can crash on a bad file."""
-    if not kind.startswith("EASYEDA") and MAJOR != "9":
+    if MAJOR != "9":
         report = target.with_suffix(".json")
         run("pcb", "import", "--report-format", "json", "--report-file", report, "-o", target, source, timeout=600)
         text = target.read_text(encoding="utf-8")
@@ -271,6 +270,10 @@ def import_design(paths: list[str], project: str, board: str = "", close: bool =
                 adopt(home, sheets, layout)
                 differs = agree(home, layout)
             pcbnew.SaveBoard(str(home.pcb), layout)
+            before, after = (len(re.findall(r"\(teardrop\s", path.read_text(encoding="utf-8")))
+                             for path in (raw, home.pcb))
+            if after < before:
+                unverified.append(f"KiCad removed {before - after} of {before} teardrops, which can open a connection")
             layout = home.load()
     if close and not edges(layout).OutlineCount():
         unverified += [f"joined a {line.GetLength() / MM:.2f} mm gap in the outline" for line in close_outline(layout)]

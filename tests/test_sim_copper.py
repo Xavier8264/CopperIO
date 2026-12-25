@@ -1,10 +1,9 @@
 import json
 import math
 
-import pcbnew
 import pytest
 
-from copperio.kicad import MM, fill_zones
+from copperio.kicad import MM, fill_zones, pcbnew
 from copperio.sim import copper
 
 RHO = copper.RESISTIVITY

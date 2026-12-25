@@ -1,8 +1,7 @@
 """Known faults, each put alone into a copy of a clean board. A fault counts as caught only when a new finding has one
 of its codes and names one of its parts or nets. Faults with no code are ones no check claims to find."""
-import pcbnew
 
-from copperio.kicad import MM, fill_zones
+from copperio.kicad import MM, fill_zones, pcbnew
 from copperio.schematic import schematic
 from copperio.spec import spec
 

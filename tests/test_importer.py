@@ -1,12 +1,11 @@
 import json
 import shutil
 
-import pcbnew
 import pytest
 from test_fab import project  # noqa: F401
 
 from copperio import drawing, history, importer
-from copperio.kicad import Project, edges
+from copperio.kicad import Project, edges, pcbnew
 
 EAGLE = """<eagle><drawing><schematic><libraries><library name="lib"><symbols>
 <symbol name="R"><wire x1="-2.54" y1="0" x2="2.54" y2="0"/><pin name="A" x="-5.08" y="0" length="short"/>

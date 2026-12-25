@@ -3,9 +3,8 @@ import math
 from pathlib import Path
 
 import numpy as np
-import pcbnew
 
-from ..kicad import MM, finding, outline
+from ..kicad import MM, finding, outline, pcbnew
 from .copper import PLATING, routed
 from .electrical import round3
 from .field import Cells, neighbours, picture, solve

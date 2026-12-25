@@ -2,11 +2,10 @@ import csv
 import json
 import zipfile
 
-import pcbnew
 import pytest
 
 from copperio import fab
-from copperio.kicad import Project, fill_zones, outline, run
+from copperio.kicad import Project, fill_zones, outline, pcbnew, run
 from copperio.parts import footprint
 
 UNSIGNED = "the board is not signed off; approve the release step"

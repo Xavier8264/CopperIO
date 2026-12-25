@@ -8,9 +8,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pcbnew
-
-from .kicad import MM, Project
+from .kicad import MM, Project, pcbnew
 
 KEEP = 30
 SKIP = re.compile(r"(^|/)(output|\..*|.*-backups|fp-info-cache|~.*\.lck|.*\.kicad_prl)(/|$)")

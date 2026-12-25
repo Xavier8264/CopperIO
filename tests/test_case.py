@@ -1,12 +1,11 @@
 import json
 from pathlib import Path
 
-import pcbnew
 import pytest
 from PIL import Image
 
 from copperio.case import DEFAULTS, Case, make_case, view_case
-from copperio.kicad import MM, Project
+from copperio.kicad import MM, Project, pcbnew
 from copperio.layout import place
 from copperio.schematic import schematic
 
@@ -52,7 +51,7 @@ def test_recessed_usb_connector_blocks_the_plug(board):
     port.Move(pcbnew.VECTOR2I(5 * MM, 0))
     recessed = home.dir / "recessed" / "recessed.kicad_pcb"
     recessed.parent.mkdir()
-    loaded.Save(str(recessed))
+    pcbnew.SaveBoard(str(recessed), loaded)
     assert "case_plug" in codes(str(recessed))
 
 

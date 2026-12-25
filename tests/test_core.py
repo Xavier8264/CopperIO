@@ -1,11 +1,11 @@
 import json
+import re
 from pathlib import Path
 
-import pcbnew
 import pytest
 
 from copperio import checks, steps
-from copperio.kicad import Project, run
+from copperio.kicad import Project, pcbnew, run
 from copperio.layout import place
 from copperio.pairs import offset
 from copperio.router import route
@@ -78,6 +78,17 @@ def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
                                                                     "at": [15, 10], "width": 12})
     assert result["printed"] == 2 and result["off_the_board"] == []
     assert not [v for v in kicad_drc(Project(sensor[0]))["violations"] if v["severity"] == "error"]
+
+
+def test_copied_parts_that_share_ids_stay_connected(sensor, tmp_path):
+    text = Path(sensor[0]).with_suffix(".kicad_pcb").read_text(encoding="utf-8")
+    pads = re.findall(r'\(pad .*?\(uuid "([^"]+)"\)', text, re.S)
+    for pad in pads:
+        text = text.replace(pad, pads[0])
+    (tmp_path / "board.kicad_pcb").write_text(text, encoding="utf-8")
+    board = pcbnew.LoadBoard(str(tmp_path / "board.kicad_pcb"))
+    board.BuildConnectivity()
+    assert board.GetConnectivity().GetUnconnectedCount(False) == 0
 
 
 def test_schematic_refuses_what_a_part_does_not_have(tmp_path):

@@ -1,15 +1,17 @@
-"""KiCad access: files, libraries, s-expressions, command line."""
+"""KiCad access: files, libraries, s-expressions. Board code takes pcbnew from here: KiCad 9 and 10's own, or ipc.py."""
 import json
 import math
 import os
 import re
-import shutil
-import subprocess
-import sys
 from functools import cache
 from pathlib import Path
 
-import pcbnew
+from .engine import cli, run
+
+try:
+    import pcbnew
+except ModuleNotFoundError:
+    from . import ipc as pcbnew
 
 MM = 1_000_000
 MAJOR = pcbnew.GetMajorMinorVersion().split(".")[0]
@@ -53,24 +55,6 @@ def children(node, key):
 
 def child(node, key, default=None):
     return next(iter(children(node, key)), default)
-
-
-def cli():
-    beside = Path(sys.base_prefix) / "kicad-cli.exe"
-    mac = "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
-    found = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli") or next(
-        (str(p) for p in (beside, Path(mac)) if p.exists()), None)
-    if not found:
-        raise RuntimeError("kicad-cli not found; install KiCad 9 or 10, or set KICAD_CLI")
-    return found
-
-
-def run(*args, timeout=300):
-    done = subprocess.run([cli(), *map(str, args)], capture_output=True, text=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL)
-    if done.returncode:
-        raise RuntimeError(f"kicad-cli {' '.join(map(str, args[:3]))}: {(done.stderr or done.stdout).strip()}")
-    return done.stdout
 
 
 FABS = json.loads((Path(__file__).parent / "fabs.json").read_text(encoding="utf-8"))

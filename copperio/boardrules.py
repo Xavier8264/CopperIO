@@ -1,9 +1,7 @@
 """Layout mistakes that DRC cannot see, found on the placed and routed board."""
 import re
 
-import pcbnew
-
-from .kicad import MM, distance, fill_zones, finding, is_ground, origin, outline
+from .kicad import MM, distance, fill_zones, finding, is_ground, origin, outline, pcbnew
 
 PAIR = re.compile(r"(.*?(?:D|DP|DM|TX|RX|CLK|LVDS|DATA|DA|CK|USB)\w*?)(\+|-|_?P|_?N|_?M)$", re.I)
 FAST = re.compile(r"USB|D[+-]$|D[PM]$|D_[PN]$|HDMI|TMDS|PCIE|ETH|LVDS|MIPI|[DC]SI|SGMII", re.I)

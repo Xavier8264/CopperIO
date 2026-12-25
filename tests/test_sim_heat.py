@@ -1,11 +1,10 @@
 import math
 
 import numpy as np
-import pcbnew
 import pytest
 from test_sim_copper import Board
 
-from copperio.kicad import Project
+from copperio.kicad import Project, pcbnew
 from copperio.sim import heat
 from copperio.sim.field import stack
 

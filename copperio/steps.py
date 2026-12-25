@@ -2,10 +2,8 @@
 import hashlib
 import json
 
-import pcbnew
-
 from .checks import check, sign_off, signed
-from .kicad import Project
+from .kicad import Project, pcbnew
 from .spec import RESERVED, record
 
 STEPS = ("spec", "schematic", "placement", "routing", "release")

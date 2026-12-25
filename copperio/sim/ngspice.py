@@ -6,13 +6,13 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-import pcbnew
+
+from ..engine import cli
 
 
 def library():
-    base = Path(pcbnew.__file__).resolve()
-    bundled = [*Path(sys.base_prefix).glob("*ngspice*.dll"), *(p for up in base.parents if up.name == "Contents"
-               for p in up.glob("PlugIns/sim/libngspice*.dylib"))]
+    beside = Path(cli()).resolve().parent
+    bundled = [*beside.glob("*ngspice*.dll"), *beside.parent.glob("PlugIns/sim/libngspice*.dylib")]
     return str(bundled[0]) if bundled else "libngspice.so.0"
 
 
@@ -21,8 +21,8 @@ def run(lines, analyses, timeout=120):
     with tempfile.TemporaryDirectory() as folder:
         deck = Path(folder) / "deck.cir"
         deck.write_text("\n".join(["CopperIO", *lines, ".end"]), encoding="utf-8")
-        done = subprocess.run([sys.executable, __file__, deck, *map(str.lower, analyses)], capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
+        done = subprocess.run([sys.executable, "-m", __name__, library(), deck, *map(str.lower, analyses)],
+                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         results = [read(deck.with_suffix(f".{i}")) for i in range(len(analyses))]
         if None in results:
             faults = [line for line in done.stdout.splitlines() if "error" in line.lower() or "singular" in line]
@@ -42,8 +42,8 @@ def read(path):
     return dict(zip(["x", *names[1:]] if len(values[0]) > 1 else names, values))
 
 
-def child(deck, analyses):
-    spice = ctypes.CDLL(library())
+def child(library, deck, analyses):
+    spice = ctypes.CDLL(library)
     text = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p)(
         lambda message, *_: print(message.decode(errors="replace"), flush=True) or 0)
     leave = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int,
@@ -59,4 +59,4 @@ def child(deck, analyses):
 
 
 if __name__ == "__main__":
-    child(sys.argv[1], sys.argv[2:])
+    child(*sys.argv[1:3], sys.argv[3:])

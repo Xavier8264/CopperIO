@@ -5547,7 +5547,7 @@
 			(pintype "passive")
 			(uuid "55effaa9-a642-4441-b9b7-5f8621444aa0")
 		)
-		(pad "S1" thru_hole oval
+		(pad "SH" thru_hole oval
 			(at -4.32 -3.105 270)
 			(size 1 2.1)
 			(drill oval 0.6 1.7)
@@ -5559,7 +5559,7 @@
 			(pintype "passive")
 			(uuid "513a9714-8aad-4eca-a4bb-d580b8c33777")
 		)
-		(pad "S1" thru_hole oval
+		(pad "SH" thru_hole oval
 			(at -4.32 1.075 270)
 			(size 1 1.8)
 			(drill oval 0.6 1.4)
@@ -5571,7 +5571,7 @@
 			(pintype "passive")
 			(uuid "9fd17514-03cb-4271-af3a-be4e4e662123")
 		)
-		(pad "S1" thru_hole oval
+		(pad "SH" thru_hole oval
 			(at 4.32 -3.105 270)
 			(size 1 2.1)
 			(drill oval 0.6 1.7)
@@ -5583,7 +5583,7 @@
 			(pintype "passive")
 			(uuid "392f9fcd-9878-42a4-b964-76a962002541")
 		)
-		(pad "S1" thru_hole oval
+		(pad "SH" thru_hole oval
 			(at 4.32 1.075 270)
 			(size 1 1.8)
 			(drill oval 0.6 1.4)
