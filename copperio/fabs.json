@@ -1,4 +1,16 @@
 {
- "jlcpcb": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.5, "annular": 0.1, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12},
- "pcbway": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.6, "annular": 0.15, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12}
+ "jlcpcb": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.5, "annular": 0.1, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12,
+  "limits": {
+   "source": "https://jlcpcb.com/capabilities/pcb-capabilities", "layers": 32, "size": [[670, 600], [663, 593]], "min_size": 3,
+   "track": {"1": [0.1, 0.09], "2": [0.16, 0.15]}, "clearance": {"1": [0.1, 0.09], "2": [0.16, 0.15]},
+   "via_drill": 0.15, "via": 0.25, "via_annular": 0.05, "pad_annular": {"1": [0.18, 0.15], "2": [0.254, 0.254]}, "npth": 0.5,
+   "via_to_via": 0.2, "pad_to_pad_hole": 0.45, "edge": 0.2, "mask_web": {"1": 0.1, "2": 0.2},
+   "text_height": 1.0, "silk_width": 0.15, "silk_to_pad": 0.15}},
+ "pcbway": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.6, "annular": 0.15, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12,
+  "limits": {
+   "source": "https://www.pcbway.com/capabilities.html", "layers": 14, "size": [[1200, 600], [1150, 560]], "min_size": 3,
+   "track": {"1": [0.1, 0.1], "2": [0.178, 0.178]}, "clearance": {"1": [0.1, 0.1], "2": [0.203, 0.203]},
+   "via_drill": 0.15, "via": 0.45, "via_annular": 0.15, "pad_annular": {"1": [0.15, 0.15], "2": [0.15, 0.15]}, "npth": 0.15,
+   "via_to_via": 0.28, "pad_to_pad_hole": 0.4, "edge": 0.25, "mask_web": {"1": 0.1, "2": 0.127},
+   "text_height": 0.8, "silk_width": 0.15, "silk_to_pad": 0.15}}
 }

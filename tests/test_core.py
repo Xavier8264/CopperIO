@@ -1,0 +1,123 @@
+import json
+from pathlib import Path
+
+import pcbnew
+import pytest
+
+from copperio import steps
+from copperio.kicad import Project, run
+from copperio.layout import place
+from copperio.pairs import offset
+from copperio.router import route
+from copperio.schematic import schematic
+from copperio.silkscreen import silkscreen
+from copperio.spec import spec
+
+SENSOR = json.loads((Path(__file__).parents[1] / "examples/sensor.json").read_text())
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path d="M0 0H20V10H0Z M5 2H15V8H5Z"/></svg>'
+
+
+def kicad_drc(home):
+    report = home.dir / "drc.json"
+    run("pcb", "drc", "--severity-all", "--schematic-parity", "--format", "json", "-o", report, home.pcb)
+    return json.loads(report.read_text())
+
+
+@pytest.fixture(scope="module")
+def sensor(tmp_path_factory):
+    project = str(tmp_path_factory.mktemp("sensor") / "sensor.kicad_pro")
+    drawn = schematic(project, **SENSOR)
+    placed = place(project, {"size": [45, 32], "corner": 2, "holes": [{"x": 3, "y": 3, "drill": 2.2}]},
+                   {"J1": {"edge": "left"}, "J2": {"edge": "right"}}, {"VBUS": 0.5})
+    return project, drawn, placed, route(project, seconds=60)
+
+
+def test_design_passes_kicads_own_checks(sensor):
+    project, drawn, placed, routed = sensor
+    report = kicad_drc(Project(project))
+    assert drawn["open_pins"] == [] and placed["overlaps"] == [] and routed["open"] == {}
+    assert report["unconnected_items"] == [] and report["schematic_parity"] == []
+    assert [v for v in report["violations"] if v["severity"] == "error"] == []
+
+
+def test_parts_sit_by_the_pin_they_serve(sensor):
+    assert all(float(text.split()[0]) < 4 for text in sensor[2]["near"].values())
+
+
+def test_required_width_is_kept_away_from_pins(sensor):
+    board = Project(sensor[0]).load()
+    lengths = {}
+    for track in board.GetTracks():
+        if track.GetNetname() == "VBUS" and track.Type() != pcbnew.PCB_VIA_T:
+            lengths[track.GetWidth()] = lengths.get(track.GetWidth(), 0) + track.GetLength()
+    assert max(lengths, key=lengths.get) == 500000
+
+
+def test_moving_a_part_lifts_only_its_copper(sensor, tmp_path):
+    home = Project(sensor[0])
+    before = {n: sum(t.GetNetname() == n for t in home.load().GetTracks()) for n in ("LED_A", "CC1")}
+    copy = tmp_path / "sensor.kicad_pro"
+    for path in (home.pro, home.pcb, home.sch):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    x, y, *_ = place(str(copy))["parts"]["D1"]
+    place(str(copy), parts={"D1": {"at": [x, y + 0.5]}})
+    after = [t.GetNetname() for t in Project(copy).load().GetTracks()]
+    assert before["LED_A"] and "LED_A" not in after and after.count("CC1") == before["CC1"]
+    assert route(str(copy), seconds=60)["open"] == {}
+
+
+def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
+    (tmp_path / "logo.svg").write_text(SVG)
+    result = silkscreen(sensor[0], [{"text": "v1", "at": [40, 29]}], {"svg": str(tmp_path / "logo.svg"),
+                                                                    "at": [15, 10], "width": 12})
+    assert result["printed"] == 2 and result["off_the_board"] == []
+    assert not [v for v in kicad_drc(Project(sensor[0]))["violations"] if v["severity"] == "error"]
+
+
+def test_schematic_refuses_what_a_part_does_not_have(tmp_path):
+    parts = {"R1": {"symbol": "Device:R", "value": "1k", "footprint": "0402"}}
+    for nets in ({"A": ["R1.3"]}, {"A": ["R9.1"]}, {"A": ["R1.1"], "B": ["R1.1"]}):
+        with pytest.raises(ValueError):
+            schematic(str(tmp_path / "x.kicad_pro"), parts, nets)
+    with pytest.raises(ValueError):
+        schematic(str(tmp_path / "x.kicad_pro"), {"U1": {"symbol": "Device:NoSuchPart"}}, {})
+
+
+def test_merge_changes_one_part_and_keeps_the_rest(tmp_path):
+    project = str(tmp_path / "x.kicad_pro")
+    schematic(project, **SENSOR)
+    schematic(project, {"R6": {"value": "2k"}, "R4": None}, {}, merge=True)
+    parts = Project(project).netlist()
+    assert parts["R6"]["value"] == "2k" and "R4" not in parts and len(parts) == len(SENSOR["parts"]) - 1
+    assert parts["U2"]["pins"]["7"]["net"] == "XTAL1"
+
+
+def test_each_step_waits_for_the_one_before(tmp_path):
+    project = str(tmp_path / "x.kicad_pro")
+    spec(project, {"brief": "sensor"})
+    with pytest.raises(PermissionError):
+        steps.allow("schematic", project)
+    assert steps.approve(project, "spec")["approved"]
+    steps.allow("schematic", project)
+    schematic(project, **SENSOR)
+    with pytest.raises(PermissionError):
+        steps.allow("place", project)
+    assert steps.approve(project, "schematic")["approved"]
+    schematic(project, {"R6": {"value": "2k"}}, {}, merge=True)
+    assert steps.status(project)["steps"]["schematic"] == "changed since approval"
+    with pytest.raises(ValueError):
+        spec(project, {"approved": {}})
+
+
+def test_a_step_with_errors_cannot_be_approved(tmp_path):
+    project = str(tmp_path / "x.kicad_pro")
+    schematic(project, SENSOR["parts"], SENSOR["nets"], powered=["VBUS", "GND"])
+    result = steps.approve(project, "schematic")
+    assert not result["approved"] and result["findings"]
+
+
+def test_pair_offset_keeps_its_distance_round_a_corner():
+    line = [[0, 0], [10, 0], [20, 10]]
+    left, right = offset(line, 1), offset(line, -1)
+    assert left[0].tolist() == [0, 1] and right[0].tolist() == [0, -1]
+    assert abs(left[1][0] - 10 + 0.4142) < 1e-3

@@ -15,6 +15,12 @@ MAJOR = pcbnew.GetMajorMinorVersion().split(".")[0]
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
 
 
+FIELDS = {"MPN": ("mpn", "manufacturer part", "manufacturer part number", "manufacturer part #", "manufacturer_part_number",
+                  "mfr part #", "mfr. part #", "mfg part #", "mfr part number", "part number", "partnumber"),
+          "LCSC": ("lcsc", "lcsc part", "lcsc part #", "lcsc part number", "jlcpcb part #", "supplier part"),
+          "Manufacturer": ("manufacturer", "mfr", "mfg", "manufacturer_name", "manufacturer name")}
+
+
 class Quoted(str):
     pass
 
@@ -28,7 +34,7 @@ def parse(text):
             node = stack.pop()
             stack[-1].append(node)
         else:
-            stack[-1].append(atom or Quoted(quoted.replace('\\"', '"').replace("\\\\", "\\")))
+            stack[-1].append(atom or Quoted(re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), quoted)))
     return stack[0][0]
 
 
@@ -36,7 +42,7 @@ def dump(node):
     if isinstance(node, list):
         return "(" + " ".join(map(dump, node)) + ")"
     if isinstance(node, Quoted):
-        return '"' + node.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return '"' + node.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
     return str(node)
 
 
@@ -54,7 +60,7 @@ def cli():
     found = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli") or next(
         (str(p) for p in (beside, Path(mac)) if p.exists()), None)
     if not found:
-        raise RuntimeError("kicad-cli not found; install KiCad 9 or set KICAD_CLI")
+        raise RuntimeError("kicad-cli not found; install KiCad 9 or 10, or set KICAD_CLI")
     return found
 
 
@@ -77,6 +83,14 @@ def share(kind):
         if path and Path(path).is_dir():
             return Path(path)
     raise RuntimeError(f"KiCad {kind} library not found")
+
+
+def standard(fields):
+    """Part number fields under the names CopperIO reads."""
+    known = {name: next((v for k, v in fields.items() if k.lower() in names and v), "") for name, names in FIELDS.items()}
+    if not re.fullmatch(r"C\d+", known["LCSC"]):
+        known["LCSC"] = ""
+    return fields | {k: v for k, v in known.items() if v}
 
 
 class Project:
@@ -123,7 +137,7 @@ class Project:
             parts[str(child(comp, "ref")[1])] = {
                 "value": str(child(comp, "value")[1]),
                 "footprint": str(child(comp, "footprint", [0, ""])[1]),
-                "fields": {str(k): str(v) for k, v in fields.items()},
+                "fields": standard({str(k): str(v) for k, v in fields.items()}),
                 "symbol": ":".join(child(comp, "libsource")[i][1] for i in (1, 2)),
                 "path": child(child(comp, "sheetpath"), "tstamps")[1] + child(comp, "tstamps")[1],
                 "dnp": "dnp" in props,
@@ -155,7 +169,7 @@ def library_table(home, kind, names):
 def board_netlist(board):
     return {fp.GetReference(): {
         "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(), "symbol": "",
-        "fields": {f.GetName(): f.GetText() for f in fp.GetFields()}, "path": "", "dnp": fp.IsDNP(),
+        "fields": standard({f.GetName(): f.GetText() for f in fp.GetFields()}), "path": "", "dnp": fp.IsDNP(),
         "pins": {p.GetNumber(): {"net": p.GetNetname(), "name": p.GetPinFunction(), "type": p.GetPinType()}
                  for p in fp.Pads() if p.GetNumber()}} for fp in board.GetFootprints()}
 
@@ -189,11 +203,25 @@ def number(text):
     return float(f"{whole}.{tail}" if tail and "." not in whole else whole) * scale
 
 
+def size_mm(box):
+    return [round(box.GetWidth() / MM, 2), round(box.GetHeight() / MM, 2)]
+
+
+def net_count(board):
+    return sum(bool(name) and not name.startswith("unconnected-") for name in map(str, board.GetNetsByName()))
+
+
+def edges(board):
+    """The outline as polygons, empty when it is not closed."""
+    poly = pcbnew.SHAPE_POLY_SET()
+    found = board.GetBoardPolygonOutlines(poly, *([] if MAJOR == "9" else [False]))
+    return poly if found else pcbnew.SHAPE_POLY_SET()
+
+
 def frame(board):
     """Bounding box of the outline, or of whatever is on Edge.Cuts when it is not closed."""
-    poly = pcbnew.SHAPE_POLY_SET()
-    closed = board.GetBoardPolygonOutlines(poly) and poly.OutlineCount()
-    return poly.BBox() if closed else board.GetBoardEdgesBoundingBox()
+    poly = edges(board)
+    return poly.BBox() if poly.OutlineCount() else board.GetBoardEdgesBoundingBox()
 
 
 def origin(board):
@@ -208,8 +236,8 @@ def point(board, x, y):
 
 
 def outline(board):
-    poly = pcbnew.SHAPE_POLY_SET()
-    if not board.GetBoardPolygonOutlines(poly) or not poly.OutlineCount():
+    poly = edges(board)
+    if not poly.OutlineCount():
         raise ValueError("The board outline on Edge.Cuts is missing or not closed")
     return poly
 
