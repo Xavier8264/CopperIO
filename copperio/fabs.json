@@ -1,0 +1,4 @@
+{
+ "jlcpcb": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.5, "annular": 0.1, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12},
+ "pcbway": {"track": 0.127, "clearance": 0.127, "drill": 0.3, "via": 0.6, "annular": 0.15, "hole_to_hole": 0.25, "edge": 0.3, "layers": 12}
+}

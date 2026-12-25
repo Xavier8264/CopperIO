@@ -1,0 +1,218 @@
+"""KiCad access: files, libraries, s-expressions, command line."""
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+from functools import cache
+from pathlib import Path
+
+import pcbnew
+
+MM = 1_000_000
+TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
+
+
+class Quoted(str):
+    pass
+
+
+def parse(text):
+    stack = [[]]
+    for quoted, paren, atom in TOKEN.findall(text):
+        if paren == "(":
+            stack.append([])
+        elif paren == ")":
+            node = stack.pop()
+            stack[-1].append(node)
+        else:
+            stack[-1].append(atom or Quoted(quoted.replace('\\"', '"').replace("\\\\", "\\")))
+    return stack[0][0]
+
+
+def dump(node):
+    if isinstance(node, list):
+        return "(" + " ".join(map(dump, node)) + ")"
+    if isinstance(node, Quoted):
+        return '"' + node.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return str(node)
+
+
+def children(node, key):
+    return [c for c in node if isinstance(c, list) and c and c[0] == key]
+
+
+def child(node, key, default=None):
+    return next(iter(children(node, key)), default)
+
+
+def cli():
+    beside = Path(pcbnew.__file__).resolve().parents[3] / "kicad-cli.exe"
+    mac = "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
+    found = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli") or next(
+        (str(p) for p in (beside, Path(mac)) if p.exists()), None)
+    if not found:
+        raise RuntimeError("kicad-cli not found; install KiCad 9 or set KICAD_CLI")
+    return found
+
+
+def run(*args, timeout=300):
+    done = subprocess.run([cli(), *map(str, args)], capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise RuntimeError(f"kicad-cli {' '.join(map(str, args[:3]))}: {(done.stderr or done.stdout).strip()}")
+    return done.stdout
+
+
+FABS = json.loads((Path(__file__).parent / "fabs.json").read_text(encoding="utf-8"))
+
+
+@cache
+def share(kind):
+    override = os.environ.get({"symbols": "KICAD9_SYMBOL_DIR", "footprints": "KICAD9_FOOTPRINT_DIR"}[kind])
+    root = Path(cli()).resolve().parent.parent
+    for path in (override, root / "share/kicad" / kind, root / "SharedSupport" / kind, f"/usr/share/kicad/{kind}"):
+        if path and Path(path).is_dir():
+            return Path(path)
+    raise RuntimeError(f"KiCad {kind} library not found")
+
+
+class Project:
+    """A folder with one KiCad project. Its files are the only state."""
+
+    def __init__(self, path):
+        path = Path(path).expanduser().resolve()
+        if path.suffix:
+            self.dir, self.name = path.parent, path.stem
+        else:
+            found = sorted(path.glob("*.kicad_pro")) or sorted(path.glob("*.kicad_pcb"))
+            self.dir, self.name = path, found[0].stem if found else path.name
+        self.sch, self.pcb, self.pro = (self.dir / f"{self.name}.kicad_{s}" for s in ("sch", "pcb", "pro"))
+        self.out = self.dir / "output"
+        self.spec_file = self.dir / "copperio.json"
+
+    @property
+    def spec(self):
+        return json.loads(self.spec_file.read_text(encoding="utf-8")) if self.spec_file.exists() else {}
+
+    def load(self):
+        if not self.pcb.exists():
+            raise FileNotFoundError(f"{self.pcb} does not exist; run place or import_design first")
+        return pcbnew.LoadBoard(str(self.pcb))
+
+    def save(self, board):
+        pcbnew.SaveBoard(str(self.pcb), board, True)
+
+    def settings(self):
+        return json.loads(self.pro.read_text(encoding="utf-8")) if self.pro.exists() else {}
+
+    def netlist(self):
+        """Parts and nets as the schematic has them, or as the board has them when there is no schematic."""
+        if not self.sch.exists():
+            return board_netlist(self.load())
+        self.out.mkdir(parents=True, exist_ok=True)
+        target = self.out / "netlist.net"
+        run("sch", "export", "netlist", "-o", target, self.sch)
+        root = parse(target.read_text(encoding="utf-8"))
+        parts = {}
+        for comp in children(child(root, "components"), "comp"):
+            fields = {f[1][1]: f[2] if len(f) > 2 else "" for f in children(child(comp, "fields", []), "field")}
+            props = {p[1][1] for p in children(comp, "property")}
+            parts[str(child(comp, "ref")[1])] = {
+                "value": str(child(comp, "value")[1]),
+                "footprint": str(child(comp, "footprint", [0, ""])[1]),
+                "fields": {str(k): str(v) for k, v in fields.items()},
+                "symbol": ":".join(child(comp, "libsource")[i][1] for i in (1, 2)),
+                "path": child(child(comp, "sheetpath"), "tstamps")[1] + child(comp, "tstamps")[1],
+                "dnp": "dnp" in props,
+                "pins": {},
+            }
+        for net in children(child(root, "nets"), "net"):
+            name = str(child(net, "name")[1])
+            for node in children(net, "node"):
+                ref, pin = str(child(node, "ref")[1]), str(child(node, "pin")[1])
+                if ref in parts:
+                    parts[ref]["pins"][pin] = {
+                        "net": name, "name": str(child(node, "pinfunction", [0, ""])[1]),
+                        "type": str(child(node, "pintype", [0, ""])[1])}
+        return parts
+
+
+def board_netlist(board):
+    return {fp.GetReference(): {
+        "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(), "symbol": "",
+        "fields": {f.GetName(): f.GetText() for f in fp.GetFields()}, "path": "", "dnp": fp.IsDNP(),
+        "pins": {p.GetNumber(): {"net": p.GetNetname(), "name": p.GetPinFunction(), "type": p.GetPinType()}
+                 for p in fp.Pads() if p.GetNumber()}} for fp in board.GetFootprints()}
+
+
+def nets_of(parts):
+    nets = {}
+    for ref, part in parts.items():
+        for pin, info in part["pins"].items():
+            if info["net"]:
+                nets.setdefault(info["net"], []).append((ref, pin))
+    return nets
+
+
+def pins_named(part, key):
+    """Pin numbers matching a pin number or, failing that, a pin name."""
+    return [key] if key in part else [n for n, info in part.items() if info["name"] == key]
+
+
+def is_ground(net):
+    return bool(re.search(r"(^|/|_)(GND|VSS|0V)", net.upper()) or re.search(r"[ADP]GND$", net.upper()))
+
+
+def number(text):
+    """'4k7', '100nF', '2.2u' or '10 ohm' as a float, None when it is not a quantity."""
+    text = str(text).replace("Ω", "").replace("µ", "u").replace("μ", "u").strip()
+    match = re.match(r"^(\d*\.?\d+)\s*([pnumkKMGR]?)(\d*)", text)
+    if not match:
+        return None
+    whole, prefix, tail = match.groups()
+    scale = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}.get(prefix, 1)
+    return float(f"{whole}.{tail}" if tail and "." not in whole else whole) * scale
+
+
+def origin(board):
+    """Top-left corner of the board outline; every coordinate in the API is relative to it."""
+    box = board.GetBoardEdgesBoundingBox()
+    return box.GetX(), box.GetY()
+
+
+def point(board, x, y):
+    left, top = origin(board)
+    return pcbnew.VECTOR2I(left + round(x * MM), top + round(y * MM))
+
+
+def outline(board):
+    poly = pcbnew.SHAPE_POLY_SET()
+    if not board.GetBoardPolygonOutlines(poly) or not poly.OutlineCount():
+        raise ValueError("The board outline on Edge.Cuts is missing or not closed")
+    return poly
+
+
+def polygons(poly):
+    """Every contour, holes included, as lists of (x, y) in nm."""
+    chains = []
+    for i in range(poly.OutlineCount()):
+        chains.append(poly.Outline(i))
+        chains += [poly.Hole(i, h) for h in range(poly.HoleCount(i))]
+    return [[(c.CPoint(k).x, c.CPoint(k).y) for k in range(c.PointCount())] for c in chains]
+
+
+def fill_zones(board):
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+
+
+def distance(a, b):
+    return math.hypot(a.x - b.x, a.y - b.y) / MM
+
+
+def finding(severity, code, message, refs=(), nets=(), at=None, layer="", fix=""):
+    """severity is error, warning or info; at is (x, y) in mm from the outline's top-left corner."""
+    found = {"severity": severity, "code": code, "message": message, "refs": list(refs), "nets": list(nets),
+             "at": at and [round(v, 2) for v in at], "layer": layer, "fix": fix}
+    return {k: v for k, v in found.items() if v}
