@@ -7,6 +7,7 @@ import numpy as np
 import pcbnew
 
 from .kicad import FABS, MM, Project, distance, fill_zones, frame, outline, run
+from .pairs import lay_pairs, pair_report
 from .raster import Grid
 from .search import search, stamp
 
@@ -37,8 +38,8 @@ class Net:
 
 
 class Router:
-    def __init__(self, board, fab, pitch):
-        self.board, self.fab = board, fab
+    def __init__(self, board, fab, pitch, tips=None):
+        self.board, self.fab, self.tips = board, fab, tips or {}
         self.grid = grid = Grid(board, pitch)
         self.cu = list(board.GetEnabledLayers().CuStack())
         self.shape = (len(self.cu), grid.height, grid.width)
@@ -200,7 +201,7 @@ class Router:
             if isinstance(item, tuple) or item.Type() != pcbnew.PCB_ZONE_T:
                 groups.setdefault(root(n), []).append(item)
         for members in groups.values():
-            if not any(map(is_pad, members)):
+            if not any(is_pad(m) or not isinstance(m, tuple) and m.m_Uuid.AsString() in self.tips for m in members):
                 continue
             code = members[0][0] if isinstance(members[0], tuple) else members[0].GetNetCode()
             self.nets[code].terminals.append(members)
@@ -233,6 +234,10 @@ class Router:
         if isinstance(item, tuple):
             return item[2] if self.usable[item[1]] else item[2][:0]
         found, plane = [], self.shape[1] * self.shape[2]
+        ends = self.tips.get(item.m_Uuid.AsString())
+        if ends is not None:
+            level = self.cu.index(item.GetLayer()) * plane
+            return np.array([level + round(y) * self.shape[2] + round(x) for x, y in ends], np.int64)
         for i, layer in enumerate(self.cu):
             if not self.usable[i] or not item.IsOnLayer(layer):
                 continue
@@ -403,8 +408,8 @@ class Router:
                     track.SetNetCode(net.code)
                     self.board.Add(track)
                     made.append(track)
-                for cell in path["vias"]:
-                    made.append(add_via(self.board, spot(cell), net))
+            for cell in {cell for path in net.paths for cell in path["vias"]}:
+                made.append(add_via(self.board, spot(cell), net))
         return made
 
 
@@ -473,10 +478,10 @@ def explain(router, net):
     return "; ".join(notes) or "no path left between its pins; move parts apart, narrow it or add layers"
 
 
-def lay(board, fab, pitch, codes, deadline):
+def lay(board, fab, pitch, codes, deadline, tips):
     """Route everything open in these nets, then join the pieces their copper cut the pours into."""
     fill_zones(board)
-    router = Router(board, fab, pitch)
+    router = Router(board, fab, pitch, tips)
     router.find_terminals(codes)
     jobs = {}
     for code in codes:
@@ -511,7 +516,7 @@ def open_nets(board, fab, codes):
                     if len(router.nets[code].terminals) > 1}
 
 
-def make_room(board, fab, pitch, codes, laid, deadline):
+def make_room(board, fab, pitch, codes, laid, deadline, tips):
     """Take up this run's copper around each open connection and try those nets together, keeping what helps."""
     for reach in (1.5, 3, 5, 8):
         router, missing = open_nets(board, fab, codes)
@@ -524,7 +529,7 @@ def make_room(board, fab, pitch, codes, laid, deadline):
         lifted = [t for t in laid if t.GetNetCode() in crowd]
         for track in lifted:
             board.Remove(track)
-        fresh = lay(board, fab, pitch, crowd, deadline)
+        fresh = lay(board, fab, pitch, crowd, deadline, tips)
         if sum(open_nets(board, fab, codes)[1].values()) < sum(missing.values()):
             laid = [t for t in laid if t not in lifted] + fresh
             continue
@@ -552,7 +557,7 @@ def feed_starved_pads(home, board):
 def route(project: str, nets: list[str] | None = None, fresh: bool = False, seconds: float = 180) -> dict:
     """Route the board. By default finishes only what is open and keeps all copper already there.
     nets limits the work to those nets. fresh takes up their unlocked copper first and lays it again.
-    Reports each connection it could not make, and why."""
+    Differential pairs (D+ and D-, X_P and X_N) run side by side. Reports each connection it could not make, and why."""
     home = Project(project)
     board = home.load()
     codes = {code for code in range(1, board.GetNetCount())
@@ -573,8 +578,9 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     size = box.GetWidth() / MM * box.GetHeight() / MM * board.GetCopperLayerCount()
     finest = min(net.width + net.clearance for net in router.nets.values())
     pitch = 0.05 if size < 5_000 else 0.1 if finest < 0.6 else 0.15
-    laid = lay(board, fab, pitch, codes, deadline)
-    make_room(board, fab, pitch, codes, laid, deadline)
+    paired, tips = lay_pairs(Router(board, fab, pitch), codes)
+    laid = lay(board, fab, pitch, codes, deadline, tips)
+    make_room(board, fab, pitch, codes, laid, deadline, tips)
     feed_starved_pads(home, board)
     home.save(board)
     router, missing = open_nets(board, fab, codes)
@@ -582,7 +588,7 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     narrow = {t.GetNetname() for t in tracks if t.GetWidth() / MM < router.nets[t.GetNetCode()].width - 0.001}
     return {"open": {router.nets[code].name: explain(router, router.nets[code]) for code in missing},
             "tracks_mm": round(sum(t.GetLength() for t in tracks) / MM, 1), "vias": len(board.GetTracks()) - len(tracks),
-            "narrowed_beside_pins": sorted(narrow), "seconds": round(time.time() - started, 1)}
+            "narrowed_beside_pins": sorted(narrow), "pairs": pair_report(board, router, codes, paired), "seconds": round(time.time() - started, 1)}
 
 
 TOOLS = [route]

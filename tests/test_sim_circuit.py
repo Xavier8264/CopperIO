@@ -204,7 +204,7 @@ def test_maker_model(board, tmp_path):
 
 def test_unverified_numbers_are_named(board):
     parts = {"J1": J5V, "U1": ldo(), "U2": load(), "D1": part("RED", "K=GND A=OUT", "Device:LED")}
-    path = board(parts, sources={"J1.1": 5}, loads={"U2.VDD": 0.1}, evidence={"loads.U2.VDD": "datasheet p. 4"})
+    path = board(parts, sources={"J1.1": 5}, loads={"U2.VDD": 0.1}, evidence={"loads.U2.VDD": "the user"})
     named = electrical.simulate_circuit(path)["unverified"]
     assert "sources.J1.1: stated without evidence" in named and "vf = 2: assumed for D1" in named
     assert not any("loads.U2" in line for line in named)

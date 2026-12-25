@@ -3,17 +3,14 @@ import hashlib
 import json
 import re
 import tempfile
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 from pathlib import Path
 
-from pypdf import PdfReader
-
 from . import boardrules, circuit
+from .evidence import quoted
 from .kicad import FABS, MM, Project, finding, is_ground, number, origin, outline, run
 from .parts import bom
-from .spec import spec
+from .spec import record
 
 RANK = {"error": 0, "warning": 1, "info": 2}
 PRINT = {"silk_over_copper", "silk_overlap", "silk_edge_clearance", "text_height", "text_thickness"}
@@ -157,27 +154,6 @@ def supply_chain(home):
                           line["refs"])
 
 
-def quoted(home, source, page, quote):
-    """Whether a datasheet really has these words, on this page when one is given."""
-    def squeeze(text):
-        return re.sub(r"[\s\u00ad-]+", "", text).lower()
-
-    words = squeeze(quote or "")
-    if len(words) < 12 or not source:
-        return False
-    if source.startswith("https://"):
-        request = urllib.request.Request(source, headers={"User-Agent": "Mozilla/5.0 copperio"})
-        with urllib.request.urlopen(request, timeout=60) as reply:
-            data = reply.read()
-    else:
-        data = (home.dir / source).read_bytes()
-    if not data.startswith(b"%PDF"):
-        return words in squeeze(re.sub(r"<[^>]+>", " ", data.decode("utf-8", "replace")))
-    pages = PdfReader(BytesIO(data)).pages
-    chosen = pages[max(0, int(page) - 2):int(page) + 1] if page else pages
-    return words in squeeze(" ".join(p.extract_text() for p in chosen))
-
-
 def judge(home, design, claim):
     """A reviewer's finding with its proof checked. Names the design does not have are refused."""
     unknown = [r for r in claim.get("refs", ()) if r not in design.parts]
@@ -185,10 +161,7 @@ def judge(home, design, claim):
     if unknown:
         raise ValueError(f"The design has no {', '.join(unknown)}: {claim['message']}")
     source, page, quote = (claim.get(k, "") for k in ("source", "page", "quote"))
-    try:
-        proven = quoted(home, source, page, quote)
-    except Exception:
-        proven = False
+    proven = quoted(home, source, page, quote)
     return finding(claim["severity"], "review", claim["message"], claim.get("refs", ()), claim.get("nets", ()),
                    fix=claim.get("fix", "")) | {"basis": "datasheet" if proven else "unverified", "source": source,
                                                 "page": page, "quote": quote}
@@ -269,7 +242,7 @@ def dismiss(project: str, finding_id: str, reason: str = "") -> dict:
     if finding_id.split(":")[0] in MUST_FIX:
         raise ValueError("This finding must be fixed; it cannot be dismissed")
     kept = {k: v for k, v in Project(project).spec.get("dismissed", {}).items() if k != finding_id}
-    return spec(project, {"dismissed": kept | ({finding_id: reason} if reason else {})})["dismissed"]
+    return record(project, {"dismissed": kept | ({finding_id: reason} if reason else {})})["dismissed"]
 
 
 def design_hash(home):
@@ -304,7 +277,7 @@ def review(project: str, findings: list[dict] | None = None) -> dict:
         return digest(home)
     design = circuit.Circuit(home.netlist(), home.spec)
     kept = [judge(home, design, claim) for claim in findings]
-    return spec(project, {"review": {"design": design_hash(home), "findings": kept}})["review"]
+    return record(project, {"review": {"design": design_hash(home), "findings": kept}})["review"]
 
 
 def sign_off(project: str, without_review: bool = False) -> dict:
@@ -319,7 +292,7 @@ def sign_off(project: str, without_review: bool = False) -> dict:
     if not without_review and home.spec.get("review", {}).get("design") != design:
         errors.append(finding("error", "review_missing", "No independent review covers this version of the design",
                               fix="Call review, or sign with without_review"))
-    spec(project, {"signed": None if errors else design})
+    record(project, {"signed": None if errors else design})
     return {"signed": not errors, "findings": errors, "counts": result["counts"],
             "accepted": home.spec.get("dismissed", {}), "unverified": result["unverified"]}
 

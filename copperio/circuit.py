@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 
+from .evidence import proven
 from .kicad import finding, is_ground, nets_of, number, pins_named
 
 CHIPS = json.loads((Path(__file__).parent / "chips.json").read_text(encoding="utf-8"))
@@ -332,11 +333,13 @@ def unverified(c, spec):
     unordered = [r for r in c.parts if c.kind(r) not in ("H", "TP", "SW", "") and not any(
         c.parts[r]["fields"].get(k) for k in ("LCSC", "MPN", "Manufacturer Part Number", "Mfr. Part #"))]
     stated = [f"{kind}.{key}" for kind in ("sources", "loads", "regulators") for key in spec.get(kind, {})]
+    told = [key for key, claim in spec.get("evidence", {}).items() if claim == "the user"]
     lists = {"No order number, so the real part is unknown": unordered,
              "No voltage rating, so stress was not checked": unrated,
              "Supply voltage unknown; add it to the spec's sources or regulators": sorted(
                  n for n in supplies if c.volts(n) is None and not n.startswith("unconnected-")),
              "No datasheet link": [r for r in chips if "http" not in c.parts[r]["fields"].get("Datasheet", "")],
-             "Pins and pads were typed in, not taken from a library; compare them with the datasheet": drawn,
-             "Stated in the spec without evidence": [key for key in stated if key not in spec.get("evidence", {})]}
+             "Pins and pads were typed in from a datasheet; compare them with its drawing": drawn,
+             "Stated in the spec without evidence that was found": [k for k in stated if k not in proven(spec)],
+             "Stated by the user, says the assistant": told}
     return [f"{why}: {', '.join(names)}" for why, names in lists.items() if names]

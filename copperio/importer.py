@@ -15,6 +15,7 @@ import pcbnew
 from . import drawing
 from .history import new_net, project_files, snapshot
 from .kicad import FIELDS, MAJOR, MM, Project, board_netlist, edges, library_table, net_count, run, size_mm, standard
+from .spec import record
 
 LIBRARY = "imported"
 LOAD = """
@@ -294,6 +295,7 @@ def import_design(paths: list[str], project: str, board: str = "", close: bool =
     shape = edges(layout)
     layout.BuildConnectivity()
     tracks = [t for t in layout.GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
+    record(str(home.pro), {"imported": True})
     snapshot(str(home.pro), f"Imported {Path(source.pcb if kind == 'KICAD' else source).name}")
     return {"project": str(home.dir), "from": kind.lower(), "stage": "routed" if tracks else "placed",
             "size_mm": size_mm(shape.BBox() if shape.OutlineCount() else layout.GetBoardEdgesBoundingBox()),
