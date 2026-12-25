@@ -11,7 +11,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from . import boardrules, circuit
-from .kicad import FABS, MM, Project, finding, is_ground, number, origin, outline, run
+from .kicad import FABS, MAJOR, MM, Project, finding, is_ground, number, origin, outline, run
 from .parts import bom
 from .spec import spec
 
@@ -103,6 +103,21 @@ def fab_rules(limits, layers, weight, voltages):
     return "\n".join(text)
 
 
+def concerns_fab(violation, items):
+    if violation["type"] == "solder_mask_bridge":
+        return all("ad " in text and "<no net>" not in text for text in items)
+    return "rule 'fab " in violation["description"] and not any("on Margin" in text for text in items)
+
+
+def tolerated(violation):
+    """Below the factory's limit, yet such boards are made: print, mask webs, pads at the edge, holes within one part."""
+    kind, items = violation["type"], [item["description"] for item in violation["items"]]
+    owners = [re.search(r"ad .*?of (\S+)", text) for text in items]
+    return (kind in PRINT or kind == "solder_mask_bridge"
+            or kind == "copper_edge_clearance" and (any(owners) or any("<no net>" in text for text in items))
+            or kind == "hole_to_hole" and all(owners) and len({owner[1] for owner in owners}) == 1)
+
+
 def fab_drc(home, corner, fab, limits, layers, weight, voltages):
     with tempfile.TemporaryDirectory() as folder:
         target = Path(folder) / "fab.kicad_pcb"
@@ -116,8 +131,8 @@ def fab_drc(home, corner, fab, limits, layers, weight, voltages):
                                "min_through_hole_diameter", "min_track_width", "min_via_annular_width",
                                "min_via_diameter")}}}}), encoding="utf-8")
         report = kicad_report(("pcb", "drc"), target)
-    kept = [v for v in report["violations"] if "rule 'fab " in v["description"] or v["type"] == "solder_mask_bridge"]
-    return [from_kicad(v | {"severity": "warning" if v["type"] in PRINT else "error",
+    kept = [v for v in report["violations"] if concerns_fab(v, [item["description"] for item in v["items"]])]
+    return [from_kicad(v | {"severity": "warning" if tolerated(v) else "error",
                             "description": re.sub(r"rule 'fab (.*?)'", rf"{fab} \1", v["description"])}, corner)
             for v in kept]
 
@@ -201,7 +216,16 @@ def identify(found):
     return {"id": f"{found['code']}:{named}{place}"} | found
 
 
+def readable(home):
+    for path in filter(Path.exists, (home.sch, home.pcb)):
+        made = re.search(r'\(generator_version "(\d+)', path.read_text(encoding="utf-8")[:500])
+        if made and int(made[1]) > int(MAJOR):
+            raise ValueError(f"{path.name} was saved by KiCad {made[1]} and this computer has KiCad {MAJOR}; install "
+                             f"KiCad {made[1]} to check it")
+
+
 def examine(home, fab, only):
+    readable(home)
     limits = FABS[fab]["limits"]
     design = circuit.Circuit(home.netlist(), home.spec)
     jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design),
@@ -221,6 +245,8 @@ def examine(home, fab, only):
             return [finding("error", "not_run", f"The {name} checks did not run: {problem}")]
 
     asked = {only} if isinstance(only, str) else set(only or jobs)
+    if unknown := asked - {"erc", "circuit", "parts", "drc", "layout", "fab", "review", *STAGES}:
+        raise ValueError(f"No check is called {', '.join(sorted(unknown))}")
     wanted = [name for name in jobs if name in asked.union(*(STAGES.get(name, ()) for name in asked))]
     with ThreadPoolExecutor() as pool:
         background = {name: pool.submit(attempt, name) for name in wanted if name != "layout"}
@@ -244,9 +270,9 @@ def check(project: str, fab: str = "", only: list[str] | None = None, limit: int
     published limits (fab), circuit mistakes (circuit), layout mistakes (layout), stock (parts) and the recorded AI
     review (review). only picks some of these, or those that fit a stage: schematic, placement or routing. An error
     means the board will not work or cannot be made; a warning needs a look. limit caps the findings listed per
-    code; counts are always complete. Positions are in mm from the outline's top-left corner. basis says what a
-    finding rests on. A check that could not run is reported as not_run, and unverified lists what no check could
-    confirm; neither is a pass, so tell the user about both."""
+    code; counts are complete, except that KiCad stops at 199 of a kind. Positions are in mm from the outline's
+    top-left corner. basis says what a finding rests on. A check that could not run is reported as not_run, and
+    unverified lists what no check could confirm; neither is a pass, so tell the user about both."""
     home = Project(project)
     fab = fab or home.spec.get("fab", "jlcpcb")
     dismissed = home.spec.get("dismissed", {})

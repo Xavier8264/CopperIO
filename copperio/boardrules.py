@@ -79,7 +79,7 @@ def pair_skew(b):
         long, short = sorted((sum(t.GetLength() for t in b.tracks[n]) / MM for n in nets), reverse=True)
         if long - short > SKEW:
             yield finding("warning", "pair_skew", f"The lengths of {nets[0]} and {nets[1]} differ by "
-                          f"{long - short:.2f} mm; keep a USB 2.0 pair within {SKEW} mm", nets=nets)
+                          f"{long - short:.2f} mm; USB 2.0 allows {SKEW} mm", nets=nets)
 
 
 def pair_reference(b):
@@ -139,7 +139,7 @@ def stale_pours(design, board, fresh):
         if zone.GetIsRuleArea():
             continue
         old, new = zone.CalculateFilledArea() / MM**2, after[zone.m_Uuid.AsString()].CalculateFilledArea() / MM**2
-        if abs(old - new) > 0.01 * max(old, new):
+        if abs(old - new) > max(2, 0.01 * max(old, new)) or new and not old:
             yield finding("warning" if old else "error", "stale_pour", f"The {zone.GetNetname()} pour covers "
                           f"{old:.0f} mm2 in the file and {new:.0f} mm2 when filled again", nets=[zone.GetNetname()],
                           layer=board.GetLayerName(zone.GetFirstLayer()), fix="Fill all zones and check again")

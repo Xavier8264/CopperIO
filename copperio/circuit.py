@@ -52,6 +52,15 @@ class Circuit:
     def pin(self, node):
         return self.parts[node[0]]["pins"][node[1]]
 
+    def chip(self, ref):
+        return f"{self.parts[ref]['symbol'].split(':')[-1]} {self.parts[ref]['value']}"
+
+    def roles(self, ref, pin):
+        """Fixed functions that a chip's pin has but its symbol may not name."""
+        return [rule["role"] for rule in CHIPS if "role" in rule and self.kind(ref) == "U"
+                and re.search(rule["chip"], self.chip(ref), re.I)
+                and re.fullmatch(rule["pin"], self.parts[ref]["pins"][pin]["name"])]
+
     def on(self, net, kind):
         return list(dict.fromkeys(ref for ref, _ in self.nets.get(net, ()) if self.kind(ref) == kind))
 
@@ -81,7 +90,9 @@ class Circuit:
                 if p["type"].startswith("power_in") and (v := self.volts(p["net"]))}
 
     def capacitors(self, net):
-        return [ref for ref, other in self.across(net, "C") if is_ground(other)]
+        """Capacitors from this net to ground, or to a net that some chip has on its ground pin."""
+        return [ref for ref, other in self.across(net, "C")
+                if is_ground(other) or any(self.pin(node)["name"] == "GND" for node in self.nets[other])]
 
     def crystals(self):
         """The two signal nets of every crystal; oscillators with a supply pin are left out."""
@@ -105,8 +116,9 @@ class Circuit:
 def crossed_pairs(c):
     """A line named for one signal of a pair on a pin named for the other."""
     for net in c.nets:
-        names = {name.upper() for name in [net.rsplit("/", 1)[-1], *(c.pin(n)["name"] for n in c.nets[net])]}
-        words = {word for name in names for word in re.findall(r"[A-Z]+[+-]?", name)}
+        names = [net.rsplit("/", 1)[-1], *(c.pin(n)["name"] for n in c.nets[net]),
+                 *(role for ref, pin in c.nets[net] for role in c.roles(ref, pin))]
+        words = {word.rstrip("0123456789") for name in names for word in re.findall(r"[A-Z0-9]+[+-]?", name.upper())}
         for one, other in CROSSED:
             if words & one and words & other:
                 yield finding("warning", "crossed_pair", f"{net} joins {'/'.join(sorted(words & one))} to "
@@ -125,6 +137,21 @@ def regulator_voltage(c):
                 yield finding("error", "regulator_voltage", f"{ref} {part['value']} feeds {net}", [ref], [net])
 
 
+def supply_pins(c):
+    """Pins whose own name contradicts the net they are on."""
+    for ref, part in c.parts.items():
+        returns = {p["net"] for p in part["pins"].values() if p["name"].upper() in ("GND", "AGND", "DGND", "PGND")}
+        shifted = any(not is_ground(net) and not c.is_supply(net) for net in returns)
+        for pin in part["pins"].values():
+            net = pin["net"]
+            if is_ground(net) and not shifted and re.fullmatch(
+                    r"\+?(VCC|VDD|VBUS|VBAT|3V3|5V)", pin["name"].upper()) or net in returns and c.is_supply(net):
+                yield finding("error", "supply_reversed", f"{ref} {pin['name']} is on {net}", [ref], [net])
+        fed = {p["net"] for p in part["pins"].values() if p["type"] == "power_out"}
+        for net in fed & {p["net"] for p in part["pins"].values() if re.fullmatch("VIN?|IN", p["name"].upper())}:
+            yield finding("error", "regulator_loop", f"The input and output of {ref} are both on {net}", [ref], [net])
+
+
 def polarity(part):
     """Nets on the anode and cathode of a two-pin diode, or None."""
     ends = {p["name"]: p["net"] for p in part["pins"].values()}
@@ -135,7 +162,8 @@ def supply_capacitors(c):
     for ref in filter(lambda r: c.kind(r) == "U", c.parts):
         wanted = {}
         for number_, pin in c.parts[ref]["pins"].items():
-            if pin["type"] in ("power_in", "power_out") and pin["net"] and not is_ground(pin["net"]):
+            if pin["type"] in ("power_in", "power_out") and pin["name"] != "FB" and pin["net"] and not is_ground(
+                    pin["net"]):
                 wanted.setdefault(pin["net"], []).append(pin["name"] or number_)
         for net, names in wanted.items():
             if not c.capacitors(net) and not c.on(net, "L") and not net.startswith("unconnected-"):
@@ -169,7 +197,7 @@ def i2c(c):
         named = re.search(r"(^|[^A-Z])(SDA|SCL)\d?$", net.upper()) or any(
             re.search(r"\b(SDA|SCL)\b", c.pin(n)["name"].upper()) for n in nodes)
         users = [n[0] for n in nodes if c.kind(n[0]) in ("U", "J")]
-        if named and "SPI" not in net.upper() and len(set(users)) > 1 and not c.pulled(net):
+        if named and not re.search("SPI|MOSI|MISO|SCL?K", net.upper()) and len(set(users)) > 1 and not c.pulled(net):
             yield finding("warning", "i2c_without_pullup", f"I2C line {net} has no pull-up resistor", users, [net],
                           fix="Add 2.2k to 10k to the bus supply")
 
@@ -200,6 +228,10 @@ def crystals(c):
         if bare:
             yield finding("warning", "crystal_load", f"Crystal {ref} has no load capacitor on {' or '.join(bare)}",
                           [ref], bare, fix="Add load capacitors unless the chip has them inside")
+        large = [cap for net in ends for cap in c.capacitors(net) if (number(c.parts[cap]["value"]) or 0) > 1e-10]
+        if large:
+            yield finding("warning", "crystal_load", f"{', '.join(large)} on crystal {ref} exceed 100 pF, so it may "
+                          "not start", [ref, *large], ends, fix="Use the crystal's load capacitance, often 10 to 30 pF")
 
 
 def sinks(c, ref, net):
@@ -289,12 +321,10 @@ def logic_levels(c):
 
 def chip_rules(c):
     for ref in filter(lambda r: c.kind(r) == "U", c.parts):
-        part = c.parts[ref]
-        name = f"{part['symbol'].split(':')[-1]} {part['value']}"
         for rule in CHIPS:
-            if not re.search(rule["chip"], name, re.I):
+            if "need" not in rule or not re.search(rule["chip"], c.chip(ref), re.I):
                 continue
-            for pin in part["pins"].values():
+            for pin in c.parts[ref]["pins"].values():
                 if re.fullmatch(rule["pin"], pin["name"]) and not meets(c, ref, pin["net"], rule):
                     yield finding(rule["severity"], "chip_rule", f"{ref} {pin['name']}: {rule['why']}", [ref],
                                   [pin["net"]], fix=f"See {rule['source']}")
@@ -315,11 +345,13 @@ def meets(c, ref, net, rule):
         low <= (number(c.parts[r]["value"]) or 0) <= high for r in c.on(net, "R")))
 
 
-RULES = [supply_capacitors, crossed_pairs, regulator_voltage, transistor_gates, i2c, usb_c, crystals, diodes,
-         capacitor_stress, logic_levels, chip_rules]
+RULES = [supply_capacitors, supply_pins, crossed_pairs, regulator_voltage, transistor_gates, i2c, usb_c, crystals,
+         diodes, capacitor_stress, logic_levels, chip_rules]
 
 
 def inspect(design):
+    if not design.parts:
+        return [finding("warning", "not_run", "The circuit checks did not run: the design has no parts")]
     return [found for rule in RULES for found in rule(design)]
 
 

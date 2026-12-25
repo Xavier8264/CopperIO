@@ -55,6 +55,46 @@ def test_pull_up_is_found_through_a_series_resistor():
     assert codes(parts | {"R2": two("100k", "DRIVE", "GND")}) == []
 
 
+def test_supply_on_ground_is_wrong_unless_the_chip_runs_below_ground():
+    chip = part("X", VDD=("GND", "power_in"), GND=("+3V3", "power_in"))
+    assert codes({"U1": chip}).count("supply_reversed") == 2
+    assert "supply_reversed" not in codes({"U1": part("X", VDD=("GND", "power_in"), GND=("-BATT", "power_in"))})
+
+
+@pytest.mark.parametrize("minus,plus,crossed", [("USB_D-", "USB_D+", []), ("USB_D+", "USB_D-", ["crossed_pair"] * 2)])
+def test_usb_lines_on_pins_the_symbol_does_not_name(minus, plus, crossed):
+    chip = part("ESP32-C3-MINI-1", IO18=(minus, "bidirectional"), IO19=(plus, "bidirectional"))
+    assert codes({"U1": chip}) == crossed
+
+
+def test_shared_pin_names_are_not_crossed():
+    chip = part("X", **{"PB12/I2SCK1": ("SDA", "bidirectional")})
+    assert "crossed_pair" not in codes({"U1": chip})
+
+
+@pytest.mark.parametrize("kind,first,second,result", [
+    ("solder_mask_bridge", "Pad 1 [A] of U1 on F.Cu", "Zone [GND] on F.Cu", None),
+    ("solder_mask_bridge", "Pad 1 [A] of U1 on F.Cu", "Pad 2 [B] of U1 on F.Cu", "warning"),
+    ("copper_edge_clearance", "Segment on Margin", "Track [A] on F.Cu", None),
+    ("copper_edge_clearance", "Segment on Edge.Cuts", "Pad 1 [A] of J1 on F.Cu", "warning"),
+    ("copper_edge_clearance", "Segment on Edge.Cuts", "Track [A] on F.Cu", "error"),
+    ("hole_to_hole", "NPTH pad of MH1", "NPTH pad of MH1", "warning"),
+    ("hole_to_hole", "PTH pad 1 [A] of J1", "PTH pad 1 [B] of J2", "error")])
+def test_factory_findings_that_do_not_stop_a_board(kind, first, second, result):
+    found = {"type": kind, "description": "rule 'fab limit'", "items": [{"description": first},
+                                                                       {"description": second}]}
+    kept = checks.concerns_fab(found, [first, second])
+    assert (("warning" if checks.tolerated(found) else "error") if kept else None) == result
+
+
+def test_newer_files_and_unknown_checks_are_refused(board):
+    with pytest.raises(ValueError, match="No check"):
+        checks.check(str(board.dir), only=["circuits"])
+    board.pcb.write_text(board.pcb.read_text().replace('(generator_version "9.0")', '(generator_version "99.0")'))
+    with pytest.raises(ValueError, match="KiCad 99"):
+        checks.check(str(board.dir), only=["fab"])
+
+
 def test_clean_board_has_no_errors_and_factories_differ(board):
     assert checks.check(str(board.dir), only=OFFLINE)["ok"]
     result = checks.check(str(board.dir), "pcbway", only=["fab"])
