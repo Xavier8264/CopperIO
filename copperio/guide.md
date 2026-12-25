@@ -8,7 +8,7 @@ Order of work. Each step waits until the one before is approved by the user:
 3. `place`: size, connectors at edges, `near` for decoupling. Look at it with `view`.
 4. `route`: required widths come from `place`. When a net stays open, act on the reason it gives.
 5. `check`, `simulate_*`, then `review` by an AI that did not design the board, then `approve` with step release.
-6. `export_factory`. Also `make_case` and firmware tools once parts are placed.
+6. `export_factory`. Once parts are placed, also `make_case`, `make_firmware`, `build_firmware` and `run_firmware`.
 For an existing design start with `import_design` or `check`. `status` says what is next.
 
 Never state a fact you did not read from a tool result or a document you opened:

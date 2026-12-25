@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -23,23 +24,43 @@ def package(name):
     return root
 
 
+# Windows can only interrupt every program of a console at once, so this runs the emulator in a console of its own.
+WINDOWS = """import os, signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+running = subprocess.Popen(sys.argv[2:])
+try:
+    running.wait(float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    os.kill(0, signal.CTRL_C_EVENT)
+    try:
+        running.wait(5)
+    except subprocess.TimeoutExpired:
+        running.kill()
+    sys.exit(99)"""
+
+
 def capture(command, limit, folder):
     """Output of a program stopped after limit seconds, and whether it was."""
-    path = folder / "console.txt"
+    path, command = folder / "console.txt", list(map(str, command))
     with path.open("wb") as out:
-        running = subprocess.Popen(list(map(str, command)), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   cwd=folder)
-        try:
-            running.wait(limit)
-            stopped = False
-        except subprocess.TimeoutExpired:
-            running.send_signal(signal.SIGINT)
+        plain = {"stdout": out, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL, "cwd": folder}
+        if os.name == "nt":
+            done = subprocess.run([sys.executable, "-c", WINDOWS, str(limit), *command], **plain,
+                                  creationflags=subprocess.CREATE_NO_WINDOW)
+            stopped = done.returncode == 99
+        else:
+            running = subprocess.Popen(command, **plain)
             try:
-                running.wait(5)
+                running.wait(limit)
+                stopped = False
             except subprocess.TimeoutExpired:
-                running.kill()
-                running.wait()
-            stopped = True
+                running.send_signal(signal.SIGINT)
+                try:
+                    running.wait(5)
+                except subprocess.TimeoutExpired:
+                    running.kill()
+                    running.wait()
+                stopped = True
     return path.read_text(encoding="utf-8", errors="replace"), stopped
 
 
