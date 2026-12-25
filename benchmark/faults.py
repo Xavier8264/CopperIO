@@ -7,6 +7,7 @@ from copperio.schematic import schematic
 from copperio.spec import spec
 
 FAULTS = []
+ANY = "any"
 
 
 def fault(name, codes, touches, stage="layout"):
@@ -73,7 +74,8 @@ wiring("5 V regulator fitted on the 3.3 V rail", "regulator_voltage", "U1",
        parts={"U1": {"symbol": "Regulator_Linear:AMS1117-5.0", "value": "AMS1117-5.0"}})
 wiring("SDA and SCL swapped at the sensor", "crossed_pair", "SDA SCL", {"SDA": ["U2.IO4", "U3.SCK", "R8.2"],
                                                            "SCL": ["U2.IO5", "U3.SDI", "R7.2"]})
-wiring("USB D+ and D- swapped", "", "USB_D+ USB_D-", {"USB_D+": ["J1.D+", "U2.IO18"], "USB_D-": ["J1.D-", "U2.IO19"]})
+wiring("USB D+ and D- swapped", "crossed_pair", "USB_D+ USB_D-",
+       {"USB_D+": ["J1.D+", "U2.IO18"], "USB_D-": ["J1.D-", "U2.IO19"]})
 wiring("LED resistor 1 ohm instead of 1k", "led_current", "R11 D2", parts={"R11": {"value": "1"}})
 wiring("Transistor drawn with drain and source swapped", "transistor_backwards", "Q1",
        {"GND": [*without(GND, "Q1.S"), "Q1.D"], "RELAY_LOW": ["Q1.S", "D1.A", "J2.2"]})
