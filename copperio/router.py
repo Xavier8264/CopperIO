@@ -63,9 +63,11 @@ class Router:
         for code in range(1, board.GetNetCount()):
             info = board.FindNet(code)
             rule = self.settings.GetEffectiveNetClass(info.GetNetname())
-            width = rule.GetTrackWidth() / MM
+            width = max(rule.GetTrackWidth(), settings.m_TrackMinWidth) / MM
+            drill = max(rule.GetViaDrill(), settings.m_MinThroughDrill)
+            via = max(rule.GetViaDiameter(), settings.m_ViasMinSize, drill + 2 * settings.m_ViasMinAnnularWidth)
             self.nets[code] = Net(code, info.GetNetname(), width, min(width, thinnest),
-                                  rule.GetClearance() / MM, rule.GetViaDiameter() / MM, rule.GetViaDrill() / MM,
+                                  max(rule.GetClearance(), settings.m_MinClearance) / MM, via / MM, drill / MM,
                                   poured.get(code, set()))
         self.fixed = [*board.GetPads(), *board.GetTracks()]
         self.areas = [z for z in board.Zones() if z.GetIsRuleArea()]

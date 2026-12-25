@@ -20,13 +20,14 @@ class Circuit:
         self.nets = nets_of(self.parts)
         self.known = {}
         for pin, volts in spec.get("sources", {}).items():
-            self.name_voltage(*pin.split(".", 1), volts)
-        for ref, regulator in spec.get("regulators", {}).items():
-            self.name_voltage(ref, regulator["output"], regulator["volts"])
+            self.name_voltage(*pin.split(".", 1), volts.get("volts") if isinstance(volts, dict) else volts)
+        for ref, outputs in spec.get("regulators", {}).items():
+            for regulator in outputs if isinstance(outputs, list) else [outputs]:
+                self.name_voltage(ref, regulator.get("output", ""), regulator.get("volts"))
 
     def name_voltage(self, ref, pin, volts):
         pins = self.parts.get(ref, {}).get("pins", {})
-        self.known |= {pins[n]["net"]: volts for n in pins_named(pins, str(pin))}
+        self.known |= {pins[n]["net"]: volts for n in pins_named(pins, str(pin)) if volts}
 
     def kind(self, ref):
         """R, C, L, D, Q, Y, J or U, whatever prefix the designer used."""

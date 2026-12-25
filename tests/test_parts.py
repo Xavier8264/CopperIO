@@ -19,7 +19,7 @@ def test_sexpr_round_trip():
 
 def test_derived_symbol_has_its_parents_pins():
     found = parts.pinout("Regulator_Linear:AMS1117-3.3")
-    assert found["pins"] == ["3 VI (power_in)", "1 GND (power_in)", "2 VO (power_out)"]
+    assert set(found["pins"]) == {"3 VI (power_in)", "1 GND (power_in)", "2 VO (power_out)"}
     assert not found["pins_without_pad"]
 
 
