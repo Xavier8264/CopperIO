@@ -19,6 +19,8 @@ the ground below) and about silkscreen close to pads. It has not been built.*
 | Schematic, placement, routing, silkscreen | `schematic` `place` `route` `silkscreen` `view` |
 | Checks: KiCad ERC and DRC, factory limits, circuit and layout mistakes, parts | `check` `dismiss` `review` |
 | Simulation: circuit, power, copper, heat | `simulate_circuit` `simulate_power` `simulate_copper` `simulate_heat` |
+| Case round the board, with fit checks: STEP, STL, DXF | `make_case` `view_case` |
+| Firmware from the board's wiring: build, run on an emulated chip, flash | `make_firmware` `build_firmware` `run_firmware` `flash_firmware` |
 | Factory files for JLCPCB and PCBWay, panels | `export_factory` `panelize` |
 | Existing designs: KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD | `import_design` |
 | Approval and history | `status` `approve` `versions` `diff_versions` `restore_version` `undo` `redo` |
