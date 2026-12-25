@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pcbnew
 
+from .evidence import squeeze, words
 from .kicad import MM, Project, Quoted, child, children, dump, parse, share
 
 CATALOG = "https://jlcsearch.tscircuit.com/api/search"
@@ -173,13 +174,18 @@ def pinout(symbol_name: str, footprint_name: str = "", project: str = "") -> dic
 
 
 def create_part(project: str, name: str, pins: list[dict], pads: list[dict], body: list[float],
-                reference: str = "U", datasheet: str = "") -> dict:
+                datasheet: str, page: int, reference: str = "U") -> dict:
     """Build a symbol and footprint from datasheet numbers, saved with the project as local:NAME.
     pins: {number, name, type} where type is a KiCad pin type such as input, power_in, bidirectional, passive.
     pads: {number, x, y, w, h, shape?: rect|roundrect|oval|circle, drill?} in mm from the part's centre, y down.
-    body: [width, height] in mm."""
-    home = Project(project).dir
-    library, folder = home / "local.kicad_sym", home / "local.pretty"
+    body: [width, height] in mm. datasheet: URL or file, and the page with its pin table. Pin names that are not in that
+    text are refused; pad sizes cannot be looked up and stay unverified."""
+    home = Project(project)
+    printed = words(home, datasheet, page)
+    strange = [pin["name"] for pin in pins if squeeze(pin["name"].replace("~{", "").replace("}", "")) not in printed]
+    if strange:
+        raise ValueError(f"{', '.join(strange)}: not on page {page} of {datasheet} or the pages beside it")
+    library, folder = home.dir / "local.kicad_sym", home.dir / "local.pretty"
     folder.mkdir(parents=True, exist_ok=True)
     text = lambda key, value, y, hide=False: ["property", Quoted(key), Quoted(value), ["at", 0, y, 0], [
         "effects", ["font", ["size", 1.27, 1.27]], *([["hide", "yes"]] if hide else [])]]
@@ -241,7 +247,8 @@ def create_part(project: str, name: str, pins: list[dict], pads: list[dict], bod
     dot.SetWidth(int(0.15 * MM))
     shape.Add(dot)
     pcbnew.PCB_IO_KICAD_SEXPR().FootprintSave(str(folder), shape)
-    return pinout(f"local:{name}", f"local:{name}", project)
+    return pinout(f"local:{name}", f"local:{name}", project) | {
+        "unverified": ["pad positions and sizes: compare them with the datasheet's drawing"]}
 
 
 TOOLS = [search_parts, bom, search_library, pinout, create_part]

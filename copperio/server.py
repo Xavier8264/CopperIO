@@ -4,32 +4,77 @@ import inspect
 import json
 import sys
 from pathlib import Path
+from typing import Annotated
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver import Image
+from mcp.server.mcpserver import AcceptedElicitation, Context, Elicit, ElicitationResult, Image, Resolve
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, Field
 
-from . import case, checks, fab, firmware, history, importer, layout, parts, router, schematic, sim, spec
+from . import (case, checks, fab, firmware, history, importer, layout, parts, router, schematic, silkscreen, sim, spec,
+               steps)
+from .kicad import Project
 
-MODULES = (spec, parts, schematic, layout, router, checks, sim, fab, importer, history, case, firmware)
-TOOLS = {tool.__name__: tool for module in MODULES for tool in module.TOOLS}
+MODULES = (spec, parts, schematic, layout, router, silkscreen, checks, sim, fab, importer, history, case, firmware, steps)
+TOOLS = {tool.__name__: tool for module in MODULES for tool in module.TOOLS if tool is not checks.sign_off}
+CHANGES = {"spec", "create_part", "schematic", "place", "route", "silkscreen", "make_case", "make_firmware"}
 GUIDE = (Path(__file__).parent / "guide.md").read_text(encoding="utf-8")
 
 
-def with_images(tool):
-    """MCP clients see the picture; the command line prints its path."""
-    def call(*args, **kwargs):
-        result = tool(*args, **kwargs)
+class Consent(BaseModel):
+    approve: bool = Field(description="Approve this step")
+
+
+def run_tool(name, options):
+    project = options.get("project")
+    steps.allow(name, project)
+    result = TOOLS[name](**options)
+    if name in CHANGES:
+        history.snapshot(project, name)
+    return result
+
+
+def for_server(name, tool):
+    def call(**options):
+        try:
+            result = run_tool(name, options)
+        except Exception as problem:
+            raise ToolError(f"{type(problem).__name__}: {problem}") from problem
         return Image(path=result) if isinstance(result, Path) else result
-    call.__name__, call.__doc__ = tool.__name__, tool.__doc__
+    call.__name__, call.__doc__ = name, tool.__doc__
     call.__signature__ = inspect.signature(tool).replace(return_annotation=inspect.Signature.empty)
     call.__annotations__ = {k: v for k, v in tool.__annotations__.items() if k != "return"}
     return call
 
 
+def ask(project: str, step: str, ctx: Context):
+    """Put the question to the user, not the assistant, wherever the client can."""
+    if can_ask(ctx):
+        return Elicit(f"Approve {step} for {Project(project).name}?", Consent)
+    return Consent(approve=True)
+
+
+def can_ask(ctx):
+    return bool(ctx.client_capabilities and ctx.client_capabilities.elicitation)
+
+
+def approve(project: str, step: str, consent: Annotated[ElicitationResult[Consent], Resolve(ask)], ctx: Context,
+            without_review: bool = False) -> dict:
+    if not (isinstance(consent, AcceptedElicitation) and consent.data.approve):
+        return {"approved": False, "by": "the user"}
+    by = "the user" if can_ask(ctx) else "the assistant, which reports the user agreed"
+    try:
+        return steps.approve(project, step, without_review, by)
+    except ValueError as problem:
+        raise ToolError(str(problem)) from problem
+
+
 def serve():
     server = MCPServer("copperio", instructions=GUIDE)
-    for tool in TOOLS.values():
-        server.tool(structured_output=False)(with_images(tool))
+    for name, tool in TOOLS.items():
+        if tool is not steps.approve:
+            server.tool(structured_output=False)(for_server(name, tool))
+    server.tool(description=steps.approve.__doc__, structured_output=False)(approve)
     server.run()
 
 
@@ -47,12 +92,15 @@ def main():
     commands = parser.add_subparsers(dest="tool", required=True)
     for name, tool in TOOLS.items():
         command = commands.add_parser(name, help=tool.__doc__.split("\n")[0], description=tool.__doc__)
-        for key, spec in inspect.signature(tool).parameters.items():
-            required = spec.default is spec.empty
-            command.add_argument(key if required else f"--{key}", type=str if spec.annotation is str else value,
-                                 **({} if required else {"default": spec.default}))
+        for key, spec_ in inspect.signature(tool).parameters.items():
+            required = spec_.default is spec_.empty
+            command.add_argument(key if required else f"--{key}", type=str if spec_.annotation is str else value,
+                                 **({} if required else {"default": spec_.default}))
     options = vars(parser.parse_args())
-    result = TOOLS[options.pop("tool")](**options)
+    try:
+        result = run_tool(options.pop("tool"), options)
+    except (ValueError, OSError, RuntimeError) as problem:
+        sys.exit(str(problem))
     print(result if isinstance(result, Path) else json.dumps(result, indent=1, ensure_ascii=False))
     if isinstance(result, dict) and any(f["severity"] == "error" for f in result.get("findings", [])):
         sys.exit(1)

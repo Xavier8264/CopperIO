@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import evidence
 from ..kicad import Project, is_ground, nets_of, number, pins_named
 from . import ngspice
 
@@ -116,7 +117,7 @@ class Circuit:
             return [leaf for k, v in node.items() for leaf in leaves(v, f"{path}.{k}")] if isinstance(node, dict) else [
                 leaf for v in node for leaf in leaves(v, path)] if isinstance(node, list) else [path]
 
-        proven = tuple(f"{key}." for key in self.spec.get("evidence", {}))
+        proven = tuple(f"{key}." for key in evidence.proven(self.spec))
         stated = dict.fromkeys(leaf for kind in ("sources", "loads", "regulators", "parts", "battery_mah", "air")
                                if kind in self.spec for leaf in leaves(self.spec[kind], kind))
         grouped = {}

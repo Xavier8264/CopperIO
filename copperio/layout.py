@@ -24,7 +24,7 @@ def project_file(home, widths):
         gap = max(0.15, fab["clearance"])
         data = {"meta": {"filename": home.pro.name, "version": 3}, "board": {"design_settings": {"rules": {
             "min_clearance": fab["clearance"], "min_track_width": fab["track"], "min_via_diameter": fab["via"],
-            "min_through_hole_diameter": fab["drill"], "min_via_annular_width": fab["annular"],
+            "min_through_hole_diameter": fab["limits"]["via_drill"], "min_via_annular_width": fab["annular"],
             "min_hole_to_hole": fab["hole_to_hole"], "min_copper_edge_clearance": fab["edge"],
             "min_hole_clearance": 0.2}}}, "net_settings": {"meta": {"version": 4}, "classes": [
                 {"name": "Default", "clearance": gap, "track_width": max(0.2, fab["track"]), "priority": 2147483647,
@@ -409,7 +409,12 @@ def tidy_labels(board, refs):
     shapes = list(board.GetFootprints())
     blocked = {side: [p.GetBoundingBox() for f in shapes for p in f.Pads()
                       if p.IsOnLayer(pcbnew.B_Mask if side else pcbnew.F_Mask)] for side in (False, True)}
+    for item in board.GetDrawings():
+        if item.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS):
+            blocked[item.GetLayer() == pcbnew.B_SilkS].append(item.GetBoundingBox())
     for shape in shapes:
+        blocked[shape.IsFlipped()] += [g.GetBoundingBox() for g in shape.GraphicalItems()
+                                       if g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS)]
         if shape.GetReference() not in refs and shape.Reference().IsVisible():
             blocked[shape.IsFlipped()].append(shape.Reference().GetBoundingBox())
     for shape in sorted(shapes, key=lambda f: -f.GetArea()):
