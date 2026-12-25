@@ -57,7 +57,7 @@ Claude Code, Claude Desktop, Cursor or VS Code.
 **Linux**, using the system's Python so that it finds KiCad:
 
 ```sh
-pipx install --system-site-packages "git+https://github.com/Xavier8264/CopperIO"
+pipx install --system-site-packages "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
 claude mcp add copperio -- copperio
 ```
 
@@ -65,7 +65,7 @@ claude mcp add copperio -- copperio
 
 ```powershell
 $py = "C:\Program Files\KiCad\10.0\bin\python.exe"
-& $py -m pip install --user "git+https://github.com/Xavier8264/CopperIO"
+& $py -m pip install --user "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
 claude mcp add copperio -- $py -m copperio
 ```
 
@@ -75,6 +75,9 @@ claude mcp add copperio -- $py -m copperio
 docker build -t copperio "https://github.com/Xavier8264/CopperIO.git"
 claude mcp add copperio -- docker run -i --rm -v "$PWD:/work" copperio
 ```
+
+`case` and `firmware` are optional extras for the tools of those names. Cases also need KiCad's 3D models
+(`kicad-packages3d` on Debian and Ubuntu).
 
 For other clients, add the same command to their MCP settings:
 

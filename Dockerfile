@@ -1,4 +1,4 @@
-ARG KICAD=10.0
+ARG KICAD=10.0-full
 FROM kicad/kicad:${KICAD}
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv git && rm -rf /var/lib/apt/lists/*
