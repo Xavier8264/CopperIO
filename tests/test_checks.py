@@ -87,6 +87,13 @@ def test_factory_findings_that_do_not_stop_a_board(kind, first, second, result):
     assert (("warning" if checks.tolerated(found) else "error") if kept else None) == result
 
 
+@pytest.mark.parametrize("other,severity", [("J1", "warning"), ("J2", "error")])
+def test_a_hole_next_to_its_own_parts_pad_is_a_warning(other, severity):
+    items = [{"description": text, "pos": {"x": 0, "y": 0}} for text in ("Pad A1 [GND] of J1", f"NPTH pad of {other}")]
+    found = {"type": "hole_clearance", "severity": "error", "description": "Hole clearance violation", "items": items}
+    assert checks.from_kicad(found, (0, 0))["severity"] == severity
+
+
 def test_newer_files_and_unknown_checks_are_refused(board):
     with pytest.raises(ValueError, match="No check"):
         checks.check(str(board.dir), only=["circuits"])

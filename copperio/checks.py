@@ -44,6 +44,18 @@ def kicad_report(args, *files):
         return json.loads(target.read_text(encoding="utf-8"))
 
 
+def owners(violation):
+    """The footprint of each pad in a violation, None for anything else."""
+    found = [re.search(r"ad .*?of (\S+)", item["description"]) for item in violation["items"]]
+    return [match and match[1] for match in found]
+
+
+def within_one_part(violation):
+    """Holes and pads as the footprint's maker drew them, which is a warning at most."""
+    names = set(owners(violation))
+    return violation["type"] in ("hole_to_hole", "hole_clearance") and len(names) == 1 and None not in names
+
+
 def from_kicad(violation, corner, where=""):
     items = [item["description"] for item in violation["items"]]
     text = " | ".join(items)
@@ -52,7 +64,7 @@ def from_kicad(violation, corner, where=""):
     spot = violation["items"][0]["pos"] if items and corner else None
     layer = re.search(r" on ([\w.]+)", text)
     severity = "info" if violation["type"] in LIBRARY else "error" if violation["type"] in MISMATCH else \
-        violation["severity"]
+        "warning" if within_one_part(violation) else violation["severity"]
     return finding(severity, violation["type"], f"{where}{violation['description']}: {text}".rstrip(": "),
                    dict.fromkeys(refs), dict.fromkeys(re.findall(r"\[([^\]<]+)\]", text)) if corner else (),
                    spot and (spot["x"] - corner[0] / MM, spot["y"] - corner[1] / MM),
@@ -108,11 +120,10 @@ def concerns_fab(violation, items):
 
 def tolerated(violation):
     """Below the factory's limit, yet made every day: print, mask webs, pads at the edge, holes within one part."""
-    kind, items = violation["type"], [item["description"] for item in violation["items"]]
-    owners = [re.search(r"ad .*?of (\S+)", text) for text in items]
-    return (kind in PRINT or kind == "solder_mask_bridge"
-            or kind == "copper_edge_clearance" and (any(owners) or any("<no net>" in text for text in items))
-            or kind == "hole_to_hole" and all(owners) and len({owner[1] for owner in owners}) == 1)
+    kind = violation["type"]
+    return kind in PRINT or kind == "solder_mask_bridge" or within_one_part(violation) or (
+        kind == "copper_edge_clearance" and (any(owners(violation)) or any(
+            "<no net>" in item["description"] for item in violation["items"])))
 
 
 def fab_drc(home, corner, fab, limits, layers, weight, voltages):
