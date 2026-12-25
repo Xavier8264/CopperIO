@@ -1,0 +1,153 @@
+"""Layout mistakes that DRC cannot see, found on the placed and routed board."""
+import re
+
+import pcbnew
+
+from .kicad import MM, distance, fill_zones, finding, is_ground, origin, outline
+
+PAIR = re.compile(r"(.*?(?:D|DP|DM|TX|RX|CLK|LVDS|DATA|DA|CK|USB)\w*?)(\+|-|_?P|_?N|_?M)$", re.I)
+FAST = re.compile(r"USB|D[+-]$|D[PM]$|D_[PN]$|HDMI|TMDS|PCIE|ETH|LVDS|MIPI|[DC]SI|SGMII", re.I)
+SKEW = 1.27  # 50 mil within a USB 2.0 pair, TI SPRAAR7J
+
+
+class Layout:
+    def __init__(self, design, board):
+        self.design, self.board = design, board
+        self.left, self.top = origin(board)
+        self.footprints = {f.GetReference(): f for f in board.GetFootprints() if not f.IsDNP()}
+        self.tracks = {}
+        for track in board.GetTracks():
+            self.tracks.setdefault(track.GetNetname(), []).append(track)
+
+    def pads(self, ref, net):
+        return [p for p in self.footprints[ref].Pads() if p.GetNetname() == net] if ref in self.footprints else []
+
+    def at(self, spot):
+        return (spot.x - self.left) / MM, (spot.y - self.top) / MM
+
+    def gap(self, ref, net, others):
+        """Farthest pad of ref on a net from its nearest partner: (mm, pad)."""
+        ends = [p.GetPosition() for other in others for p in self.pads(other, net)]
+        gaps = [(min(distance(p.GetPosition(), end) for end in ends), p) for p in self.pads(ref, net) if ends]
+        return max(gaps, key=lambda g: g[0], default=(0, None))
+
+
+def far_parts(b):
+    c = b.design
+    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+        for net in {p["net"] for p in c.parts[ref]["pins"].values() if p["type"] == "power_in"}:
+            mm, pad = b.gap(ref, net, c.capacitors(net)) if not is_ground(net) else (0, None)
+            if mm > 5:
+                yield finding("warning", "decoupling_far", f"{ref} pin {pad.GetNumber()} is {mm:.1f} mm from the "
+                              f"nearest capacitor on {net}", [ref], [net], b.at(pad.GetPosition()),
+                              fix="Place one within 2 to 3 mm of the pin")
+    for ref, ends in c.crystals().items():
+        for net in ends:
+            mm, pad = b.gap(ref, net, c.on(net, "U"))
+            if mm > 12:
+                yield finding("warning", "crystal_far", f"Crystal {ref} is {mm:.1f} mm from its chip", [ref], [net],
+                              b.at(pad.GetPosition()))
+
+
+def thermal_vias(b):
+    for ref, footprint in b.footprints.items():
+        if b.design.kind(ref) != "U":
+            continue
+        pads = [p for p in footprint.Pads() if is_ground(p.GetNetname()) and p.IsOnCopperLayer()]
+        big = max(pads, key=lambda p: p.GetSizeX() * p.GetSizeY(), default=None)
+        if not big or big.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or min(big.GetSizeX(), big.GetSizeY()) < 2 * MM:
+            continue
+        holes = [t.GetPosition() for t in b.tracks.get(big.GetNetname(), ()) if isinstance(t, pcbnew.PCB_VIA)]
+        holes += [p.GetPosition() for p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH]
+        if not any(big.HitTest(hole) for hole in holes):
+            yield finding("warning", "thermal_pad_without_vias", f"The {big.GetSizeX() / MM:.1f} x "
+                          f"{big.GetSizeY() / MM:.1f} mm ground pad of {ref} has no vias", [ref], [big.GetNetname()],
+                          b.at(big.GetPosition()), fix="Add vias in the pad to carry heat and ground")
+
+
+def pairs(b):
+    found = {}
+    for net in b.tracks:
+        match = PAIR.match(net) if FAST.search(net) else None
+        if match:
+            found.setdefault(match[1], []).append(net)
+    return [sorted(nets) for nets in found.values() if len(nets) == 2]
+
+
+def pair_skew(b):
+    for nets in pairs(b):
+        long, short = sorted((sum(t.GetLength() for t in b.tracks[n]) / MM for n in nets), reverse=True)
+        if long - short > SKEW:
+            yield finding("warning", "pair_skew", f"The lengths of {nets[0]} and {nets[1]} differ by "
+                          f"{long - short:.2f} mm; keep a USB 2.0 pair within {SKEW} mm", nets=nets)
+
+
+def pair_reference(b):
+    """High-speed pairs need unbroken ground on the neighbouring copper layer."""
+    stack = list(b.board.GetEnabledLayers().CuStack())
+    zones = [z for z in b.board.Zones() if is_ground(z.GetNetname()) and not z.GetIsRuleArea()]
+    for nets in pairs(b):
+        bare, total, worst = 0, 0, None
+        for track in (t for n in nets for t in b.tracks[n] if not isinstance(t, pcbnew.PCB_VIA)):
+            place = stack.index(track.GetLayer())
+            beside = [stack[i] for i in (place - 1, place + 1) if 0 <= i < len(stack)]
+            steps = max(1, round(track.GetLength() / MM / 0.5))
+            start, end = track.GetStart(), track.GetEnd()
+            for i in range(steps):
+                part = (i + 0.5) / steps
+                spot = pcbnew.VECTOR2I(*(int(a + (z - a) * part) for a, z in ((start.x, end.x), (start.y, end.y))))
+                total += track.GetLength() / steps / MM
+                if not any(z.IsOnLayer(layer) and z.HitTestFilledArea(layer, spot) for z in zones for layer in beside):
+                    bare += track.GetLength() / steps / MM
+                    worst = worst or spot
+        if bare > 3 and bare > 0.1 * total:
+            yield finding("warning", "pair_without_ground", f"{bare:.1f} of {total:.1f} mm of {nets[0]} and {nets[1]} "
+                          "runs without ground on the next layer", nets=nets, at=b.at(worst),
+                          fix="Keep a solid ground pour under the whole pair")
+
+
+def usb_at_edge(b):
+    edge = outline(b.board)
+    for ref, footprint in b.footprints.items():
+        if b.design.kind(ref) != "J" or "USB" not in footprint.GetFPIDAsString().upper():
+            continue
+        box = footprint.GetBoundingBox(False)
+        corners = [pcbnew.VECTOR2I(x, y) for x in (box.GetLeft(), box.GetRight())
+                   for y in (box.GetTop(), box.GetBottom())]
+        inside = min(edge.Outline(0).Distance(spot, True) / MM if edge.Contains(spot) else 0 for spot in corners)
+        if inside > 1.5:
+            yield finding("warning", "connector_inside", f"USB connector {ref} sits {inside:.1f} mm inside the board "
+                          "edge, so a plug may not fit", [ref], at=b.at(footprint.GetPosition()))
+
+
+def fiducials(b):
+    fine = []
+    for ref, footprint in b.footprints.items():
+        spots = [p.GetPosition() for p in footprint.Pads()
+                 if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber()]
+        if len(spots) > 8 and min(d for i, a in enumerate(spots) for z in spots[:i] if (d := distance(a, z))) <= 0.5:
+            fine.append(ref)
+    if fine and not any("fiducial" in f.GetFPIDAsString().lower() for f in b.footprints.values()):
+        yield finding("info", "no_fiducials", f"{', '.join(fine)} have a pitch of 0.5 mm or less and the board has no "
+                      "fiducials", fine, fix="Add three 1 mm fiducials for machine assembly")
+
+
+def stale_pours(design, board, fresh):
+    fill_zones(fresh)
+    after = {z.m_Uuid.AsString(): z for z in fresh.Zones()}
+    for zone in board.Zones():
+        if zone.GetIsRuleArea():
+            continue
+        old, new = zone.CalculateFilledArea() / MM**2, after[zone.m_Uuid.AsString()].CalculateFilledArea() / MM**2
+        if abs(old - new) > 0.01 * max(old, new):
+            yield finding("warning" if old else "error", "stale_pour", f"The {zone.GetNetname()} pour covers "
+                          f"{old:.0f} mm2 in the file and {new:.0f} mm2 when filled again", nets=[zone.GetNetname()],
+                          layer=board.GetLayerName(zone.GetFirstLayer()), fix="Fill all zones and check again")
+
+
+RULES = [far_parts, thermal_vias, pair_skew, pair_reference, usb_at_edge, fiducials]
+
+
+def inspect(design, board, fresh):
+    layout = Layout(design, board)
+    return [f for rule in RULES for f in rule(layout)] + list(stale_pours(design, board, fresh))

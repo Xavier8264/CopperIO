@@ -1,0 +1,110 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from copperio import checks, circuit
+from copperio.kicad import Project
+
+BOARD = Path(__file__).parent.parent / "benchmark/board"
+OFFLINE = ["erc", "drc", "fab", "circuit", "layout", "review"]
+
+
+def part(value="", symbol="", **pins):
+    return {"value": value, "symbol": symbol, "footprint": "", "fields": {}, "dnp": False, "pins": {
+        str(i): {"name": name, "net": net, "type": kind}
+        for i, (name, (net, kind)) in enumerate(pins.items(), 1)}}
+
+
+def two(value, first, second):
+    return part(value, a=(first, "passive"), b=(second, "passive"))
+
+
+def codes(parts, spec=None):
+    return [f["code"] for f in circuit.inspect(circuit.Circuit(parts, spec or {}))]
+
+
+@pytest.fixture
+def board(tmp_path):
+    return Project(shutil.copytree(BOARD, tmp_path / "board"))
+
+
+@pytest.mark.parametrize("net,volts", [("+3V3", 3.3), ("/Main/VCC_5V", 5), ("+1.8V", 1.8), ("VBUS", 5), ("GND", 0),
+                                       ("5V_EN", None), ("SDA", None), ("V", None)])
+def test_voltage_from_a_net_name(net, volts):
+    assert circuit.Circuit({}, {}).volts(net) == volts
+
+
+def test_spec_voltage_beats_the_name():
+    parts = {"J1": part(OUT=("+5V", "passive"))}
+    assert circuit.Circuit(parts, {"sources": {"J1.OUT": 5.2}}).volts("+5V") == 5.2
+
+
+def test_led_from_a_pin_needs_a_resistor_even_when_ground_has_others():
+    led = part("RED", "Device:LED", K=("GND", "passive"), A=("LED", "passive"))
+    chip = part("X", IO=("LED", "output"))
+    assert codes({"D1": led, "U1": chip, "R1": two("1k", "GND", "OTHER")}) == ["led_without_resistor"]
+    assert codes({"D1": led, "U1": chip, "R1": two("1k", "LED", "GND")}) == []
+
+
+def test_pull_up_is_found_through_a_series_resistor():
+    fet = part("AO3400A", G=("GATE", "input"), D=("LOAD", "passive"), S=("GND", "passive"))
+    chip = part("X", IO=("DRIVE", "bidirectional"))
+    parts = {"Q1": fet, "U1": chip, "R1": two("100", "GATE", "DRIVE")}
+    assert codes(parts) == ["gate_without_pull"]
+    assert codes(parts | {"R2": two("100k", "DRIVE", "GND")}) == []
+
+
+def test_clean_board_has_no_errors_and_factories_differ(board):
+    assert checks.check(str(board.dir), only=OFFLINE)["ok"]
+    result = checks.check(str(board.dir), "pcbway", only=["fab"])
+    assert {f["basis"] for f in result["findings"]} <= {checks.FABS["pcbway"]["limits"]["source"]}
+
+
+def test_a_check_that_cannot_run_is_never_a_pass(board, monkeypatch):
+    def broken(home):
+        raise RuntimeError("no kicad-cli")
+    monkeypatch.setattr(checks, "erc", broken)
+    result = checks.check(str(board.dir), only=["erc"])
+    assert not result["ok"] and result["by_code"] == {"not_run": 1}
+
+
+def test_dismissed_findings_come_back_and_open_connections_stay(board):
+    found = checks.check(str(board.dir), only=["layout"])
+    first = found["findings"][0]["id"]
+    checks.dismiss(str(board.dir), first, "intended")
+    after = checks.check(str(board.dir), only=["layout"])
+    assert first not in [f["id"] for f in after["findings"]] and after["dismissed"] == 1
+    assert checks.dismiss(str(board.dir), first) == {}
+    with pytest.raises(ValueError):
+        checks.dismiss(str(board.dir), "unconnected_items:GND@1.0,2.0", "no")
+
+
+def test_review_refuses_made_up_names_and_marks_made_up_quotes(board):
+    claim = {"severity": "error", "message": "Wrong supply", "refs": ["U1"], "source": "sheet.html"}
+    (board.dir / "sheet.html").write_text("<p>The output needs a <b>22 uF</b> tantalum capacitor.</p>")
+    with pytest.raises(ValueError, match="U99"):
+        checks.review(str(board.dir), [claim | {"refs": ["U99"]}])
+    kept = checks.review(str(board.dir), [claim | {"quote": "output needs a 22 uF tantalum"},
+                                          claim | {"quote": "output needs a 47 uF tantalum"}, claim])["findings"]
+    assert [f["basis"] for f in kept] == ["datasheet", "unverified", "unverified"]
+
+
+def test_signature_needs_a_review_and_ends_with_a_change(board, monkeypatch):
+    monkeypatch.setattr(checks, "supply_chain", lambda home: [])
+    path = str(board.dir)
+    assert not checks.sign_off(path)["signed"]
+    checks.review(path, [])
+    assert checks.sign_off(path)["signed"] and checks.signed(path)
+    board.pcb.write_text(board.pcb.read_text() + "\n")
+    assert not checks.signed(path)
+
+
+@pytest.mark.parametrize("line,wrong", [
+    ({"footprint": "C:C_0402_1005Metric", "package": "0402", "description": "100nF 16V X7R"}, 0),
+    ({"footprint": "C:C_0402_1005Metric", "package": "0603", "description": "100nF 16V X7R"}, 1),
+    ({"footprint": "C:C_0402_1005Metric", "package": "0402", "description": "1uF 16V X7R"}, 1)])
+def test_order_number_must_match_the_part(board, monkeypatch, line, wrong):
+    row = {"refs": ["C4"], "value": "100nF", "lcsc": "C1525", "mpn": "X"} | line
+    monkeypatch.setattr(checks, "bom", lambda path: {"lines": [row], "problems": []})
+    assert len(list(checks.supply_chain(board))) == wrong

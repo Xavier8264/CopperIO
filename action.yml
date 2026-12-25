@@ -1,0 +1,32 @@
+name: CopperIO board check
+description: Check KiCad boards for wiring, layout and manufacturing mistakes on every change
+branding: {icon: cpu, color: orange}
+inputs:
+  projects:
+    description: Project folders or .kicad_pro files, separated by spaces
+    default: .
+  fab:
+    description: jlcpcb or pcbway; the project's own choice, or jlcpcb, when empty
+    default: ""
+  only:
+    description: Checks to run, separated by spaces, from erc drc fab circuit layout parts review; all when empty
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if ! kicad-cli version 2>/dev/null | grep -q '^9\.'; then
+          sudo add-apt-repository -y ppa:kicad/kicad-9.0-releases
+          sudo apt-get install -y -q --no-install-recommends kicad kicad-symbols kicad-footprints
+        fi
+        /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/copperio"
+        "$RUNNER_TEMP/copperio/bin/pip" install -q "$ACTION_PATH"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+    - shell: bash
+      run: '"$RUNNER_TEMP/copperio/bin/python" -m copperio.ci --fab "$FAB" --only "$ONLY" $PROJECTS'
+      env:
+        PROJECTS: ${{ inputs.projects }}
+        FAB: ${{ inputs.fab }}
+        ONLY: ${{ inputs.only }}
