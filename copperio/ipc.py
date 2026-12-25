@@ -695,6 +695,12 @@ class FIELD(Text, BOARD_ITEM):
 accessors(FIELD, Name="proto.name")
 
 
+def curve(proto):
+    a, b, c, d = map(read, (proto.start, proto.control1, proto.control2, proto.end))
+    return [tuple((1 - t) ** 3 * a[k] + 3 * (1 - t) ** 2 * t * b[k] + 3 * (1 - t) * t * t * c[k] + t ** 3 * d[k]
+                  for k in (0, 1)) for t in (i / 32 for i in range(33))]
+
+
 def graphic(proto):
     """The painted area of a graphic shape."""
     kind, width = proto.WhichOneof("geometry"), proto.attributes.stroke.width.value_nm
@@ -704,9 +710,7 @@ def graphic(proto):
     if kind == "arc":
         return sweep(arc_line(read(shape.start), read(shape.mid), read(shape.end)), width)
     if kind == "bezier":
-        a, b, c, d = map(read, (shape.start, shape.control1, shape.control2, shape.end))
-        return sweep([tuple((1 - t) ** 3 * a[k] + 3 * (1 - t) ** 2 * t * b[k] + 3 * (1 - t) * t * t * c[k] + t ** 3 * d[k]
-                            for k in (0, 1)) for t in (i / 32 for i in range(33))], width)
+        return sweep(curve(shape), width)
     if kind == "circle":
         inside = disc(read(shape.center), 2 * math.dist(read(shape.center), read(shape.radius_point)))
     elif kind == "rectangle":
@@ -722,11 +726,10 @@ def graphic(proto):
 class PCB_SHAPE(BOARD_ITEM):
     KIND, TYPE = kinds.BoardGraphicShape, PCB_SHAPE_T
 
-    def __init__(self, parent=None, kind=SHAPE_T_SEGMENT, proto=None):
-        if not isinstance(kind, str):
-            kind, proto = None, kind
-        super().__init__(parent, proto)
-        if not proto:
+    def __init__(self, parent=None, kind=SHAPE_T_SEGMENT):
+        """kind is a shape's name or, for one KiCad sent, its message."""
+        super().__init__(parent, None if isinstance(kind, str) else kind)
+        if isinstance(kind, str):
             getattr(self.proto.shape, kind).SetInParent()
             for end in ENDS.get(kind, ()):
                 write(getattr(self.form, end), (0, 0))
@@ -736,12 +739,6 @@ class PCB_SHAPE(BOARD_ITEM):
         self.proto.shape.attributes.stroke.width.value_nm = 100_000
         self.proto.shape.attributes.stroke.style = enums.SLS_SOLID
         self.proto.shape.attributes.fill.fill_type = base.GFT_UNFILLED
-
-    def Duplicate(self):
-        proto = self.KIND()
-        proto.CopyFrom(self.proto)
-        proto.id.value = fresh()
-        return PCB_SHAPE(self.parent, proto=proto)
 
     @property
     def form(self):
@@ -785,7 +782,7 @@ class PCB_SHAPE(BOARD_ITEM):
         if kind == "arc":
             return arc_line(read(form.start), read(form.mid), read(form.end))
         if kind == "bezier":
-            return list(graphic(self.proto.shape).centroid.coords)
+            return curve(form)
         filled = base.GraphicShape()
         filled.CopyFrom(self.proto.shape)
         filled.attributes.fill.fill_type, filled.attributes.stroke.width.value_nm = base.GFT_FILLED, 0
@@ -812,11 +809,6 @@ class BOARD_CONNECTED_ITEM(BOARD_ITEM):
         self.link.Clear()
         self.link.name = self.GetNetname()
         return self.proto
-
-    def Duplicate(self):
-        twin = super().Duplicate()
-        twin.net = self.net
-        return twin
 
     def GetNetname(self):
         return self.net.name if self.net else ""
@@ -1102,10 +1094,6 @@ class ZONE(BOARD_CONNECTED_ITEM):
         if self.GetIsRuleArea():
             return self.proto
         return super().pack()
-
-    def Duplicate(self):
-        self.pack()
-        return super().Duplicate()
 
     def Outline(self):
         if not self.drawn:
@@ -1425,14 +1413,13 @@ class OTHER(BOARD_ITEM):
         return unary_union([rectangle(*read(b.position), *(read(b.position) + read(b.size))) for b in found])
 
 
-CLASSES = {kind.KIND: kind for kind in (PCB_TEXT, PCB_TRACK, PCB_ARC, PCB_VIA, PAD, ZONE, FOOTPRINT, PCB_GROUP)}
+CLASSES = {kind.KIND: kind for kind in (
+    PCB_TEXT, PCB_SHAPE, PCB_TRACK, PCB_ARC, PCB_VIA, PAD, ZONE, FOOTPRINT, PCB_GROUP)}
 
 
 def wrap(parent, proto):
     if isinstance(proto, kinds.Footprint3DModel):
         return proto
-    if isinstance(proto, kinds.BoardGraphicShape):
-        return PCB_SHAPE(parent, proto=proto)
     return FIELD(parent, proto) if isinstance(proto, kinds.Field) else CLASSES.get(type(proto), OTHER)(parent, proto)
 
 
