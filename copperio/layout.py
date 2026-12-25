@@ -258,7 +258,9 @@ def arrange(board, parts, freedom, spacing, effort):
     part_starts = np.searchsorted(pads[by_part, 0, 0], np.arange(len(shapes) + 1))
     net_starts = np.searchsorted(nets[by_net], np.arange(len(names) + 1))
     counts = np.diff(net_starts)
-    weights = np.array([0 if is_ground(n) else 1 if counts[k] < 7 else 0.3 for n, k in names.items()] or [0.0], float)
+    paired = lambda name: board.DpCoupledNet(board.FindNet(name)) is not None
+    weights = np.array([0 if is_ground(n) else 3 if paired(n) else 1 if counts[k] < 7 else 0.3
+                        for n, k in names.items()] or [0.0], float)
     near = []
     for ref, part in parts.items():
         target, _, pin = part["fields"].get("Near", "").partition(".")
@@ -288,6 +290,10 @@ def arrange(board, parts, freedom, spacing, effort):
 def seat(board, shape, edge, rotation):
     """Put a connector's courtyard flush with a board edge; it can then slide along that edge."""
     shape.SetOrientationDegrees(TURN[edge] if rotation is None else rotation)
+    box = courtyard(shape)
+    if rotation is None and "Vertical" in shape.GetFPIDAsString() and (
+            box.GetWidth() < box.GetHeight()) == (edge in ("top", "bottom")):
+        shape.SetOrientationDegrees(TURN[edge] + 90)
     limits, home = frame(board), shape.GetPosition()
     pads = [p.GetBoundingBox() for p in shape.Pads()]
     body = shape.GetBoundingBox(False)

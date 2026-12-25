@@ -563,6 +563,21 @@ def feed_starved_pads(home, board):
     fill_zones(board)
 
 
+def prune(board, loose, kept):
+    """Remove new copper that leads nowhere: groups without a pad, then track ends that touch nothing."""
+    loose = loose + dangling(board)
+    while mine := {t.m_Uuid.AsString(): t for t in loose if t.m_Uuid.AsString() not in kept}:
+        for track in mine.values():
+            board.Delete(track)
+        loose = dangling(board)
+
+
+def dangling(board):
+    board.BuildConnectivity()
+    links = board.GetConnectivity()
+    return [t for t in board.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and links.TestTrackEndpointDangling(t, True)]
+
+
 def route(project: str, nets: list[str] | None = None, fresh: bool = False, seconds: float = 180) -> dict:
     """Route the board. By default finishes only what is open and keeps all copper already there.
     nets limits the work to those nets. fresh takes up their unlocked copper first and lays it again.
@@ -578,6 +593,7 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
         for track in list(board.GetTracks()):
             if track.GetNetCode() in codes and not track.IsLocked():
                 board.Delete(track)
+    kept = {t.m_Uuid.AsString() for t in board.GetTracks()}
     started = time.time()
     deadline = started + seconds
     fab = FABS[home.spec.get("fab", "jlcpcb")]
@@ -590,10 +606,7 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     paired, tips = lay_pairs(Router(board, fab, pitch), codes)
     laid = lay(board, fab, pitch, codes, deadline, tips)
     make_room(board, fab, pitch, codes, laid, deadline, tips)
-    loose = open_nets(board, fab, codes)[0].loose
-    for track in loose:
-        if not track.IsLocked():
-            board.Delete(track)
+    prune(board, open_nets(board, fab, codes)[0].loose, kept)
     feed_starved_pads(home, board)
     report = drc(home, board)
     router, missing = open_nets(board, fab, codes)
