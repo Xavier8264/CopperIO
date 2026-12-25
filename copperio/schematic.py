@@ -2,12 +2,12 @@
 import re
 from uuid import NAMESPACE_URL, uuid5
 
-from .kicad import Project, Quoted, dump, is_ground, library_table, pins_named
+from .kicad import Project, Quoted, children, dump, is_ground, library_table, pins_named
 from .parts import full_footprint, pins, symbol
 
 GRID = 2.54
 CHAR = 1.1
-FIELDS = {"lcsc": "LCSC", "mpn": "MPN", "near": "Near", "block": "Block"}
+FIELDS = {"lcsc": "LCSC", "mpn": "MPN", "datasheet": "Datasheet", "near": "Near", "block": "Block"}
 
 
 def effects(size=1.27, hide=False, justify=None):
@@ -52,7 +52,7 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
               powered: list[str] | None = None, merge: bool = False) -> dict:
     """Draw the schematic and save it as KiCad's.
     parts: {"U1": {"symbol": "Lib:Name", "value", "footprint": "Lib:Name" or "0402" for R, C, L and LED, "lcsc",
-    "mpn", "block": sheet area it belongs to, "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
+    "mpn", "datasheet": url, "block": sheet area it belongs to, "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
     nets: {"GND": ["U1.GND", "C1.2"]}, pins by number or by name (a name takes every pin called that).
     no_connect: pins left open on purpose. powered: nets fed from off the board, ground included.
     merge: change the present schematic instead; a null part is removed, a net given replaces that net and its
@@ -69,12 +69,13 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
         no_connect = [n for n in unused if n.split(".")[0] not in gone] + (no_connect or [])
         powered = powered or re.findall(r'Flag" "([^"]*)"', home.sch.read_text(encoding="utf-8"))
         old_nets = {n: [p for p in ps if p.split(".")[0] not in gone] for n, ps in old_nets.items()}
-    symbols, library = {}, {}
+    symbols, library, facts = {}, {}, {}
     for ref, part in parts.items():
         name = part["symbol"]
         if name not in symbols:
             node = symbol(name, project)
             symbols[name] = [node[0], Quoted(name), *node[2:]]
+            facts[name] = {p[1]: p[2] for p in children(node, "property") if p[1] in ("Datasheet", "Description")}
         library[ref] = {p["number"]: p | {"net": None} for p in pins(symbols[name])}
     wanted = {net: resolve(names or [], library) for net, names in nets.items()}
     if merge:
@@ -129,7 +130,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
                 px, py = snap(x + west), snap(y + north)
                 place(ref, part["symbol"], unit, px, py, py - north + 6.35, full_footprint(ref, part.get("footprint", "")),
                       str(part.get("value") or part["symbol"].split(":")[1]),
-                      {v: str(part[k]) for k, v in FIELDS.items() if part.get(k)}, part.get("dnp", False))
+                      facts[part["symbol"]] | {v: str(part[k]) for k, v in FIELDS.items() if part.get(k)},
+                      part.get("dnp", False))
                 seen = set()
                 for number, pin in mine.items():
                     spot = (round(px + pin["x"], 2), round(py - pin["y"], 2))

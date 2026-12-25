@@ -66,7 +66,7 @@ def bom(project: str, boards: int = 5) -> dict:
         offer, need = offers.get(code), len(refs) * boards
         line = {"refs": sorted(refs), "value": value, "footprint": footprint, "lcsc": code, "quantity": need}
         if offer:
-            line |= {k: offer[k] for k in ("mpn", "package", "stock", "price", "basic")}
+            line |= {k: offer[k] for k in ("mpn", "package", "stock", "price", "basic", "description")}
             cost += need * (offer["price"] or 0)
             if offer["stock"] < need:
                 problems.append(f"{', '.join(refs)}: {code} has {offer['stock']} in stock, {need} needed")

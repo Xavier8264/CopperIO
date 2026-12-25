@@ -196,7 +196,7 @@ def sync(home, board):
         for key, text in part["fields"].items():
             if key not in ("Footprint", "Reference", "Value"):
                 shape.SetField(key, text)
-                shape.GetFieldByName(key).SetVisible(False)
+                next(f for f in shape.GetFields() if f.GetName() == key).SetVisible(False)
         for pad in shape.Pads():
             pin = part["pins"].get(pad.GetNumber())
             if pin:
