@@ -4,7 +4,7 @@ from pathlib import Path
 import pcbnew
 import pytest
 
-from copperio import steps
+from copperio import checks, steps
 from copperio.kicad import Project, run
 from copperio.layout import place
 from copperio.pairs import offset
@@ -16,6 +16,11 @@ from copperio.spec import spec
 
 SENSOR = json.loads((Path(__file__).parents[1] / "examples/sensor.json").read_text())
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path d="M0 0H20V10H0Z M5 2H15V8H5Z"/></svg>'
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    monkeypatch.setattr(checks, "supply_chain", lambda home: [])
 
 
 def kicad_drc(home):

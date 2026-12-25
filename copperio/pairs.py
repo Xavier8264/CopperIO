@@ -18,11 +18,15 @@ def pairs(board, codes):
 
 
 def ports(board, pair):
-    """Where a pair meets each part: its positive and negative pads that sit closest, with equally close choices."""
-    found = []
-    for shape in board.GetFootprints():
-        plus, minus = ([p for p in shape.Pads() if p.GetNetCode() == code] for code in pair)
-        spread = lambda ends: distance(ends[0].GetPosition(), ends[1].GetPosition())
+    """Where a pair meets each part, or two parts such as series resistors: its positive and negative pads that sit
+    closest, with equally close choices."""
+    found, single = [], ([], [])
+    spread = lambda ends: distance(ends[0].GetPosition(), ends[1].GetPosition())
+    held = [[[p for p in shape.Pads() if p.GetNetCode() == code] for code in pair] for shape in board.GetFootprints()]
+    for plus, minus in held:
+        if bool(plus) != bool(minus):
+            single[not plus].extend(plus or minus)
+    for plus, minus in [*(h for h in held if all(h)), single]:
         choices = sorted(((p, m) for p in plus for m in minus), key=spread)
         if choices and spread(choices[0]) < 6:
             found.append([c for c in choices if spread(c) < spread(choices[0]) + 0.1])
