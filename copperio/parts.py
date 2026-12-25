@@ -240,7 +240,7 @@ def create_part(project: str, name: str, pins: list[dict], pads: list[dict], bod
     dot.SetLayer(pcbnew.F_SilkS)
     dot.SetWidth(int(0.15 * MM))
     shape.Add(dot)
-    pcbnew.PCB_IO_MGR.PluginFind(pcbnew.PCB_IO_MGR.KICAD_SEXP).FootprintSave(str(folder), shape)
+    pcbnew.PCB_IO_KICAD_SEXPR().FootprintSave(str(folder), shape)
     return pinout(f"local:{name}", f"local:{name}", project)
 
 

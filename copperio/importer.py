@@ -13,14 +13,10 @@ from pathlib import Path
 import pcbnew
 
 from . import drawing
-from .history import project_files, snapshot
-from .kicad import MM, Project, Quoted, board_netlist, dump, fill_zones, run
+from .history import new_net, project_files, snapshot
+from .kicad import FIELDS, MAJOR, MM, Project, board_netlist, edges, library_table, net_count, run, size_mm, standard
 
 LIBRARY = "imported"
-FIELDS = {"MPN": ("mpn", "manufacturer part", "manufacturer part number", "manufacturer part #", "manufacturer_part_number",
-                  "mfr part #", "mfr. part #", "mfg part #", "mfr part number", "part number", "partnumber"),
-          "LCSC": ("lcsc", "lcsc part", "lcsc part #", "lcsc part number", "jlcpcb part #", "supplier part"),
-          "Manufacturer": ("manufacturer", "mfr", "mfg", "manufacturer_name", "manufacturer name")}
 LOAD = """
 import os, sys, pcbnew
 kinds = pcbnew.PCB_IO_MGR
@@ -38,7 +34,8 @@ def unpack(paths, folder):
             raise FileNotFoundError(path)
         if path.is_dir():
             found += [p for p in path.rglob("*") if p.is_file()]
-        elif path.suffix.lower() == ".zip" and "project.json" not in zipfile.ZipFile(path).namelist():
+        elif (path.suffix.lower() == ".zip" and zipfile.is_zipfile(path)
+              and "project.json" not in zipfile.ZipFile(path).namelist()):
             inner = Path(tempfile.mkdtemp(dir=folder))
             zipfile.ZipFile(path).extractall(inner)
             found += unpack([p for p in inner.rglob("*") if p.is_file()], folder)
@@ -114,10 +111,14 @@ def easyeda_pro(path, work, wanted):
 
 def convert(kind, source, target):
     """Run KiCad's importer in its own process, because it can crash on a bad file."""
-    if not kind.startswith("EASYEDA") and not pcbnew.Version().startswith("9."):
+    if not kind.startswith("EASYEDA") and MAJOR != "9":
         report = target.with_suffix(".json")
         run("pcb", "import", "--report-format", "json", "--report-file", report, "-o", target, source, timeout=600)
-        return json.loads(report.read_text(encoding="utf-8"))["warnings"]
+        text = target.read_text(encoding="utf-8")
+        lost = text.count('(layer "UNDEFINED")')
+        target.write_text(text.replace('(layer "UNDEFINED")', '(layer "Dwgs.User")'), encoding="utf-8")
+        return json.loads(report.read_text(encoding="utf-8"))["warnings"] + (
+            [f"{lost} drawings from layers KiCad does not have were put on Dwgs.User"] if lost else [])
     if kind in ("EAGLE", "PADS"):
         raise ValueError(f"Importing {kind} boards needs KiCad 10")
     done = subprocess.run([sys.executable, "-c", LOAD, kind, str(source), str(target)], capture_output=True, text=True,
@@ -132,12 +133,13 @@ def convert(kind, source, target):
 
 
 def close_outline(board):
-    """Join the loose ends on Edge.Cuts, nearest first, and return the gaps closed in mm."""
+    """Join the loose ends on Edge.Cuts, nearest first, and return the lines drawn. Draws none if that does not
+    close it."""
     ends = Counter()
     for item in board.GetDrawings():
         if item.GetLayer() == pcbnew.Edge_Cuts and item.GetShape() in (pcbnew.SHAPE_T_SEGMENT, pcbnew.SHAPE_T_ARC):
             ends.update([tuple(item.GetStart()), tuple(item.GetEnd())])
-    loose, gaps = [p for p, count in ends.items() if count % 2], []
+    loose, lines = [p for p, count in ends.items() if count % 2], []
     while len(loose) > 1:
         a, b = min(((a, b) for i, a in enumerate(loose) for b in loose[i + 1:]), key=lambda pair: math.dist(*pair))
         line = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
@@ -147,22 +149,12 @@ def close_outline(board):
         line.SetWidth(MM // 20)
         board.Add(line)
         loose = [p for p in loose if p not in (a, b)]
-        gaps.append(round(math.dist(a, b) / MM, 3))
-    return gaps
-
-
-def closed(board):
-    poly = pcbnew.SHAPE_POLY_SET()
-    extra = [] if pcbnew.Version().startswith("9.") else [False]
-    return board.GetBoardPolygonOutlines(poly, *extra) and poly.OutlineCount() > 0
-
-
-def standard(fields):
-    """Part number fields under the names CopperIO reads."""
-    known = {name: next((v for k, v in fields.items() if k.lower() in names and v), "") for name, names in FIELDS.items()}
-    if not re.fullmatch(r"C\d+", known["LCSC"]):
-        known["LCSC"] = ""
-    return fields | {k: v for k, v in known.items() if v}
+        lines.append(line)
+    if edges(board).OutlineCount():
+        return lines
+    for line in lines:
+        board.Delete(line)
+    return []
 
 
 def agree(home, board):
@@ -187,6 +179,12 @@ def agree(home, board):
     for title, refs in (("schematic", drawn.keys() - copper.keys()), ("board", copper.keys() - drawn.keys() - {""})):
         if refs:
             differ.append(f"only in the {title}: {', '.join(sorted(refs))}")
+    for part in board.GetFootprints():
+        pins = drawn.get(part.GetReference(), {"pins": {}})["pins"]
+        for pad in part.Pads():
+            name = pins.get(pad.GetNumber(), {"net": ""})["net"]
+            if not pad.GetNetname() and name.startswith("unconnected-"):
+                pad.SetNet(board.FindNet(name) or new_net(board, name))
     for name, nets in joined.items():
         if len(nets) == 1:
             board.FindNet(*nets).SetNetname(name)
@@ -200,11 +198,15 @@ def adopt(home, sheets, board):
             part.fields = standard(part.fields)
     sheets = [sheet for sheet in sheets if sheet.parts or sheet.wires]
     paths = drawing.Writer(sheets, home.dir, home.name, LIBRARY).write()
+    library_table(home, "symbols", [f"{LIBRARY}:"])
     fields = {part.ref: part.fields for sheet in sheets for part in sheet.parts}
+    values = {part.ref: part.value for sheet in sheets for part in sheet.parts}
     for part in board.GetFootprints():
         ref = part.GetReference()
         if ref in paths:
             part.SetPath(pcbnew.KIID_PATH(paths[ref]))
+            if not part.Value().IsVisible() or part.Value().GetLayer() in (pcbnew.F_Fab, pcbnew.B_Fab):
+                part.SetValue(values[ref])
         for name in FIELDS:
             if fields.get(ref, {}).get(name):
                 part.SetField(name, fields[ref][name])
@@ -218,7 +220,7 @@ def keep_footprints(home, board):
     folder = home.dir / f"{LIBRARY}.pretty"
     folder.mkdir()
     for part in board.GetFootprints():
-        name = re.sub(r"[^\w\-.+]", "_", str(part.GetFPID().GetLibItemName())) or "Footprint"
+        name = drawing.tidy(str(part.GetFPID().GetLibItemName())) or "Footprint"
         part.SetFPID(pcbnew.LIB_ID(LIBRARY, name))
         if not (folder / f"{name}.kicad_mod").exists():
             spare = pcbnew.BOARD_ITEM.Duplicate(part)
@@ -229,9 +231,7 @@ def keep_footprints(home, board):
             for pad in spare.Pads():
                 pad.SetNetCode(0)
             pcbnew.PCB_IO_KICAD_SEXPR().FootprintSave(str(folder), spare)
-    (home.dir / "fp-lib-table").write_text(dump(["fp_lib_table", ["version", 7], [
-        "lib", ["name", Quoted(LIBRARY)], ["type", Quoted("KiCad")],
-        ["uri", Quoted("${KIPRJMOD}/" + folder.name)], ["options", Quoted("")], ["descr", Quoted("")]]]), encoding="utf-8")
+    library_table(home, "footprints", [f"{LIBRARY}:"])
 
 
 def import_design(paths: list[str], project: str, board: str = "", close: bool = False) -> dict:
@@ -269,25 +269,36 @@ def import_design(paths: list[str], project: str, board: str = "", close: bool =
             if sheets:
                 adopt(home, sheets, layout)
                 differs = agree(home, layout)
-            if not any(zone.GetFilledArea() for zone in layout.Zones()):
-                fill_zones(layout)
             pcbnew.SaveBoard(str(home.pcb), layout)
             layout = home.load()
-    if not closed(layout) and close:
-        unverified += [f"closed a {gap} mm gap in the outline" for gap in close_outline(layout)]
+    if close and not edges(layout).OutlineCount():
+        unverified += [f"joined a {line.GetLength() / MM:.2f} mm gap in the outline" for line in close_outline(layout)]
+    copper = [zone for zone in layout.Zones() if not zone.GetIsRuleArea()]
+    empty = [zone for zone in copper if not zone.IsFilled()]
+    if empty and kind != "KICAD":
+        for rank, zone in enumerate(sorted(copper, key=lambda z: (z.GetAssignedPriority(), -z.Outline().Area()))):
+            zone.SetAssignedPriority(rank)
+        pcbnew.ZONE_FILLER(layout).Fill(pcbnew.ZONES(empty))
+        unverified.append(f"{len(empty)} copper areas came without their fill, so KiCad poured them")
+    if kind != "KICAD" or close:
         home.save(layout)
     if not home.sch.exists():
         unverified.append("no schematic was given, so parts and connections come from the copper alone")
-    if not closed(layout):
-        unverified.append("the board outline does not close" + ("" if close else "; import again with close to join it"))
-    box = layout.GetBoardEdgesBoundingBox()
+    if not edges(layout).OutlineCount():
+        drawn = [f.GetReference() for f in layout.GetFootprints()
+                 if any(item.GetLayer() == pcbnew.Edge_Cuts for item in f.GraphicalItems())]
+        unverified.append("the board outline does not close" + (
+            ", even with its loose ends joined; correct it in KiCad" if close else
+            "; import again with close to join it")
+            + (f". These parts also draw on it: {', '.join(drawn)}" if drawn else ""))
+    shape = edges(layout)
     layout.BuildConnectivity()
     tracks = [t for t in layout.GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
     snapshot(str(home.pro), f"Imported {Path(source.pcb if kind == 'KICAD' else source).name}")
     return {"project": str(home.dir), "from": kind.lower(), "stage": "routed" if tracks else "placed",
-            "size_mm": [round(box.GetWidth() / MM, 2), round(box.GetHeight() / MM, 2)],
+            "size_mm": size_mm(shape.BBox() if shape.OutlineCount() else layout.GetBoardEdgesBoundingBox()),
             "layers": layout.GetCopperLayerCount(), "parts": len(layout.GetFootprints()),
-            "nets": layout.GetNetCount() - 1, "tracks": len(tracks),
+            "nets": net_count(layout), "tracks": len(tracks),
             "open_connections": layout.GetConnectivity().GetUnconnectedCount(False),
             "schematic": home.sch.exists(), "differs": differs, "unverified": unverified}
 

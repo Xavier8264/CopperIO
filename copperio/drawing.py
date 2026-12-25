@@ -65,6 +65,11 @@ def box(x1, y1, x2, y2):
     return [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]
 
 
+def tidy(name):
+    """A name KiCad accepts in a library."""
+    return re.sub(r"[^\w\-.+]", "_", name)
+
+
 class Placing:
     """A symbol's position on the sheet: mirrored left to right first, then turned counterclockwise."""
 
@@ -111,15 +116,16 @@ def eagle_lines(owner):
 
 
 def eagle_turn(text):
+    """EAGLE turns first and mirrors second, the reverse of Placing."""
     match = re.fullmatch(r"S?(M?)S?R([\d.]+)", text or "R0")
-    return float(match[2]), bool(match[1])
+    return -float(match[2]) if match[1] else float(match[2]), bool(match[1])
 
 
 def read_eagle(path):
     root = ElementTree.parse(path).getroot().find(".//schematic")
-    libraries = {(lib.get("name"), lib.get("urn")): lib for lib in root.find("libraries")}
-    library = lambda part: libraries.get((part.get("library"), part.get("library_urn"))) or next(
-        lib for key, lib in libraries.items() if key[0] == part.get("library"))
+    libraries = {key: lib for lib in root.find("libraries")
+                 for key in (lib.get("name"), (lib.get("name"), lib.get("urn")))}
+    library = lambda part: libraries.get((part.get("library"), part.get("library_urn")), libraries[part.get("library")])
     parts = {part.get("name"): part for part in root.find("parts")}
     sheets = []
     for number, page in enumerate(root.find("sheets"), 1):
@@ -329,8 +335,8 @@ def read_easyeda_pro(path, board):
 
 
 def pro_part(archive, project, sheet, row, own):
-    device = project["devices"].get(own.get("Device"), {"attributes": {}})["attributes"]
-    fields = device | {k: v for k, v in own.items() if v}
+    device = project["devices"].get(own.get("Device"), {"attributes": {}, "title": ""})
+    fields = device["attributes"] | {k: v for k, v in own.items() if v}
     if not fields.get("Symbol"):
         return
     units, kind, defaults = pro_symbol(archive, f"SYMBOL/{fields['Symbol']}.esym")
@@ -352,7 +358,8 @@ def pro_part(archive, project, sheet, row, own):
     value = re.sub(r"^=\{(.*)\}$", lambda m: fields.get(m[1], ""), fields.get("Name") or fields.get("Value", ""))
     skip = {"Symbol", "Footprint", "Designator", "Device", "Name", "Unique ID", "Convert to PCB", "Add into BOM",
             "3D Model", "3D Model Title", "3D Model Transform"}
-    part = Part(fields.get("Designator", ""), fields.get("Value") or value, title.rsplit(".", 1)[0], shape,
+    part = Part(fields.get("Designator", ""), fields.get("Value") or value or device["title"], title.rsplit(".", 1)[0],
+                shape,
                 {k: v for k, v in fields.items() if k not in skip and v}, list(units).index(title) + 1
                 if title in units else 1, lines=lines)
     types = {"IN": "input", "OUT": "output", "BI": "bidirectional", "Power": "power_in"}
@@ -519,7 +526,7 @@ class Writer:
             while part.unit in units:
                 part.unit += 1
             units[part.unit] = self.draw(part)
-            self.names.setdefault(part.ref, re.sub(r"[^\w\-.+]", "_", part.name) or "Part")
+            self.names.setdefault(part.ref, tidy(part.name) or "Part")
         for ref, name in self.names.items():
             kept, look = looks[name], dump(sorted([n, *drawn] for n, drawn in self.units[ref].items()))
             if look not in kept:
@@ -535,6 +542,10 @@ class Writer:
              ["number", Quoted(pin.number), EFFECTS]] for pin in part.pins]
 
     def write(self):
+        users = {name: ref for ref, name in self.names.items()}
+        shapes = [self.shape(ref, name) for name, ref in users.items()]
+        (self.folder / f"{self.library}.kicad_sym").write_text(dump([
+            "kicad_symbol_lib", ["version", 20241209], ["generator", Quoted("copperio")], *shapes]), encoding="utf-8")
         if len(self.sheets) == 1:
             self.page(self.sheets[0], self.folder / f"{self.name}.kicad_sch", self.root, f"/{self.root}")
             return self.paths
@@ -602,18 +613,22 @@ class Writer:
                 body.append(self.symbol(part, at, place, used))
         self.save(path, key, paper, used.values(), body)
 
+    def shape(self, ref, title):
+        name, units = title.split(":")[-1], self.units[ref]
+        return ["symbol", Quoted(title), ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
+                prop("Reference", re.match(r"[A-Za-z]*", ref)[0] or "U", 0, 0), prop("Value", name, 0, 0),
+                prop("Footprint", "", 0, 0, True), prop("Datasheet", "", 0, 0, True),
+                *(["symbol", Quoted(f"{name}_{n}_1"), *units.get(n, [])] for n in range(1, max(units) + 1))]
+
     def symbol(self, part, at, place, used):
         xs, ys = zip(*[p for line in part.lines for p in line] + [(pin.x, pin.y) for pin in part.pins])
         x0, y0 = at(part.pins[0].x, part.pins[0].y)
-        name, units = self.names[part.ref], self.units[part.ref]
-        units = [["symbol", Quoted(f"{name}_{n}_1"), *units.get(n, [])] for n in range(1, max(units) + 1)]
-        used[name] = ["symbol", Quoted(f"{self.library}:{name}"), ["exclude_from_sim", "no"], ["in_bom", "yes"],
-                      ["on_board", "yes"], prop("Reference", "U", 0, 0), prop("Value", part.value, 0, 0),
-                      prop("Footprint", "", 0, 0, True), prop("Datasheet", "", 0, 0, True), *units]
+        name = self.names[part.ref]
+        used[name] = self.shape(part.ref, f"{self.library}:{name}")
         key = str(uuid.uuid4())
         self.paths.setdefault(part.ref, place.removeprefix(f"/{self.root}") + f"/{key}")
         middle = (min(xs) + max(xs)) / 2
-        footprint = f"{self.library}:{part.footprint}" if part.footprint else ""
+        footprint = f"{self.library}:{tidy(part.footprint)}" if part.footprint else ""
         return ["symbol", ["lib_id", Quoted(f"{self.library}:{name}")], ["at", x0, y0, 0], ["unit", part.unit],
                 ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
                 ["dnp", "yes" if part.dnp else "no"], ["uuid", Quoted(key)],

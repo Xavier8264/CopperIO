@@ -16,7 +16,7 @@ import pypdfium2
 from PIL import ImageOps
 
 from .history import project_files, version_of
-from .kicad import FABS, MM, Project, fill_zones, outline, run
+from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, run, size_mm
 
 ORDER = {
     "jlcpcb": {"site": "https://cart.jlcpcb.com/quote", "steps": [
@@ -129,13 +129,14 @@ def statistics(board, job):
                                                  for p in f.Pads() if p.GetDrillSize().x]
     general, mm = job["GeneralSpecs"], lambda sizes: round(min(sizes) / MM, 3) if sizes else None
     parts = [f for f in fitted(board) if f.GetPadCount()]
-    return {"size_mm": [general["Size"]["X"], general["Size"]["Y"]], "area_cm2": round(outline(board).Area() / 1e14, 2),
+    shape = outline(board)
+    return {"size_mm": size_mm(shape.BBox()), "area_cm2": round(shape.Area() / 1e14, 2),
             "layers": board.GetCopperLayerCount(), "thickness_mm": general["BoardThickness"],
             "finish": general.get("Finish", "None"), "smallest_track_mm": mm([t.GetWidth() for t in tracks]),
             "smallest_hole_mm": mm(holes), "holes": len(holes), "vias": len(vias),
             "track_length_mm": round(sum(t.GetLength() for t in tracks) / MM, 1),
             "parts_top": sum(not f.IsFlipped() for f in parts), "parts_bottom": sum(f.IsFlipped() for f in parts),
-            "nets": board.GetNetCount() - 1}
+            "nets": net_count(board)}
 
 
 def test_points(board):
@@ -148,7 +149,7 @@ def test_points(board):
 
 
 def poured(board):
-    return sum(zone.GetFilledArea() for zone in board.Zones())
+    return sum(zone.GetFilledPolysList(layer).Area() for zone in board.Zones() for layer in zone.GetLayerSet().Seq())
 
 
 def unfinished(home, board, report):
@@ -221,8 +222,9 @@ def export_factory(project: str, factory: str = "") -> dict:
             ("export", "step", "--subst-models", "-f", "-o", product / f"{home.name}.step"),
             ("export", "glb", "--subst-models", "--include-tracks", "--include-pads", "--include-zones",
              "--include-silkscreen", "--include-soldermask", "-f", "-o", product / f"{home.name}.glb"),
-            ("export", "pdf", "--mode-multipage", "--cl", "Edge.Cuts", "-l", ",".join([*copper(board), "F.SilkS", "B.SilkS", "F.Mask", "B.Mask"]), "-o",
-             describe)]
+            ("export", "pdf", "--mode-multipage", "--cl", "Edge.Cuts", "-l",
+             ",".join([*copper(board), "F.SilkS", "B.SilkS", "F.Mask", "B.Mask"]),
+             "-o", describe if MAJOR == "9" else describe / f"{home.name}.pdf")]
     with ThreadPoolExecutor(4) as pool:
         draws = [pool.submit(run, "pcb", *args, home.pcb) for args in jobs]
         draws.append(pool.submit(interactive_bom, home.pcb, assembly))
@@ -240,7 +242,8 @@ def export_factory(project: str, factory: str = "") -> dict:
     return {"zip": str(target), "folder": str(out), "draft_because": draft,
             f"parts_without_{key}": [line["refs"] for line in lines if not line[key]],
             "factory_cannot_make": beyond(FABS[factory], facts), "order_as": facts, "order_at": order["site"],
-            "how_to_upload": order["steps"], "parts_placed": len(spots)}
+            "how_to_upload": order["steps"], "parts_placed": len(spots),
+            "unverified": ["part rotations: compare each polarised part with the factory's placement preview"]}
 
 
 
@@ -269,7 +272,8 @@ def tab_places(board, box, vertical):
     low, high = (box.GetTop(), box.GetBottom()) if vertical else (box.GetLeft(), box.GetRight())
     blocked = []
     for part in board.GetFootprints():
-        for body, room in [(part.GetBoundingBox(False), -0.5 * MM), *((pad.GetBoundingBox(), 0.7 * MM) for pad in part.Pads())]:
+        for body, room in [(part.GetBoundingBox(False), -0.5 * MM),
+                           *((pad.GetBoundingBox(), 0.7 * MM) for pad in part.Pads())]:
             x, y = (body.GetLeft(), body.GetRight()), (body.GetTop(), body.GetBottom())
             span, reach = (x, y) if vertical else (y, x)
             if reach[0] < low + room or reach[1] > high - room:
