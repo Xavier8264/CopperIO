@@ -44,7 +44,7 @@ def load(net="+3V3"):
 
 
 @pytest.mark.parametrize("net,volts", [("+3V3", 3.3), ("/pwr/VCC_1V8", 1.8), ("+12V", 12), ("-12V", -12), ("+3.3V", 3.3),
-                                       ("VBUS", 5), ("3V3_EN", None), ("Net-(U1-5V)", None), ("SDA", None), ("+5V", 5)])
+                                       ("VBUS", 5), ("3V3_EN", None), ("Net-(U1-5V)", None), ("SDA", None), ("+5V", 5), ("P3V3", 3.3)])
 def test_rail_volts(net, volts):
     assert rail_volts(net) == volts
 
@@ -171,6 +171,13 @@ def test_full_load_switches_transistor_on(board):
     assert full["hottest"]["Q1"] == pytest.approx(0.05, rel=0.1)
 
 
+@pytest.mark.parametrize("ref,value,number", [("C1", "CC0402_4.7UF_6.3V_20%_X5R", 4.7e-6), ("R1", "R0402_330R_1%", 330),
+                                              ("R1", "R0603_4K7_5%", 4700), ("R1", "Treble", None)])
+def test_values_inside_library_names(board, ref, value, number):
+    found = Circuit(board({"J1": J5V, ref: part(value, "=+5V =GND")}))
+    assert found.value(ref, found.parts[ref]) == (number and pytest.approx(number))
+
+
 def test_capacitor_pin_and_dead_rail(board):
     parts = {"J1": J5V, "C1": part("10uF/4V", "=+5V =GND"), "U1": ldo(), "U2": load(), "R1": part("4k7", "=+5V =OUT"),
              "U3": load("+1V8")}
@@ -193,3 +200,13 @@ def test_maker_model(board, tmp_path):
     parts = {"J1": J5V, "R1": part("1k", "=OUT =GND"),
              "U1": part("HALF", "=GND =OUT =+5V", **{"Sim.Library": "x.lib", "Sim.Name": "HALF", "Sim.Pins": "1=gnd 2=out 3=in"})}
     assert electrical.simulate_circuit(board(parts), nets=["OUT"])["nets"]["OUT"] == pytest.approx(2.5, rel=1e-3)
+
+
+def test_unverified_numbers_are_named(board):
+    parts = {"J1": J5V, "U1": ldo(), "U2": load(), "D1": part("RED", "K=GND A=OUT", "Device:LED")}
+    path = board(parts, sources={"J1.1": 5}, loads={"U2.VDD": 0.1}, evidence={"loads.U2.VDD": "datasheet p. 4"})
+    named = electrical.simulate_circuit(path)["unverified"]
+    assert "sources.J1.1: stated without evidence" in named and "vf = 2: assumed for D1" in named
+    assert not any("loads.U2" in line for line in named)
+    with pytest.raises(ValueError, match="U9"):
+        electrical.simulate_circuit(path, changes={"regulators": {"U9": {}}})

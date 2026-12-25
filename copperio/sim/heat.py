@@ -56,7 +56,8 @@ def temperatures(board, layers, sources, air, flow=0):
             through = np.full(solid.shape, plane * FR4_THROUGH / gap)
             holes = [(v.GetPosition(), v.GetDrillValue()) for v in board.GetTracks() if v.Type() == pcbnew.PCB_VIA_T
                      and v.IsOnLayer(layer) and v.IsOnLayer(layers[depth + 1][0])]
-            holes += [(p.GetPosition(), p.GetDrillSize().x) for p in board.GetPads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH]
+            holes += [(p.GetPosition(), p.GetDrillSize().x) for p in board.GetPads()
+                      if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH]
             for at, drill in holes:
                 row, column = np.clip(cells.at(at.x / MM, at.y / MM), 0, np.array(solid.shape) - 1)
                 through[row, column] += COPPER * math.pi * (drill / MM + PLATING) * PLATING / gap
@@ -99,7 +100,8 @@ def contacts(board, layers, step=0.25):
             for i, j in np.ndindex(across, down):
                 x, y = width * ((i + 0.5) / across - 0.5), height * ((j + 0.5) / down - 0.5)
                 rows.append((depth, pad.GetPosition().x / MM + x * math.cos(turn) + y * math.sin(turn),
-                             pad.GetPosition().y / MM - x * math.sin(turn) + y * math.cos(turn), width * height / across / down))
+                             pad.GetPosition().y / MM - x * math.sin(turn) + y * math.cos(turn),
+                             width * height / across / down))
         if rows:
             found[footprint.GetReference()] = spots = np.array(rows).T
             spots[3] /= spots[3].sum()
@@ -137,8 +139,8 @@ def simulate_heat(project: str, load: str = "typical", max_c: float = 85, pictur
             entry["junction_c"] = round(under + theta * heat, 1)
             limit = circuit.stat(ref, "max_c", 125)
             if entry["junction_c"] > limit:
-                faults.append(finding("error", "part_too_hot", f"{ref} reaches {entry['junction_c']} C inside, limit {limit} C",
-                                      [ref], fix="Lower its losses, or give it more copper and vias under its thermal pad."))
+                faults.append(finding("error", "part_too_hot",
+                                      f"{ref} reaches {entry['junction_c']} C inside, limit {limit} C", [ref], fix="Lower its losses, or give it more copper and vias under its thermal pad."))
         parts.append(entry)
     hottest = np.unravel_index(np.nanargmax(maps), maps.shape)
     if maps[hottest] > max_c:
@@ -155,4 +157,5 @@ def simulate_heat(project: str, load: str = "typical", max_c: float = 85, pictur
         return path
     return {"air_c": round(air, 1), "watts": round3(total), "watts_in_copper": round3(total - sum(watts.values())),
             "hottest_board_c": round(float(maps[hottest]), 1), "coolest_board_c": round(float(np.nanmin(maps)), 1),
-            "parts": sorted(parts, key=lambda p: -p.get("junction_c", p["board_c"]))[:15], "map": str(path)} | circuit.verdict(faults)
+            "parts": sorted(parts, key=lambda p: -p.get("junction_c", p["board_c"]))[:15],
+            "map": str(path)} | circuit.verdict(faults)

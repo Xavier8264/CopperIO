@@ -38,8 +38,11 @@ def rail_faults(circuit, op):
         maker = next((r for r in circuit.regulators if r["output"] == net), None)
         if low <= volts <= high or not circuit.sources:
             continue
-        unknown = next((ref for ref, pin in circuit.nets.get(net, []) if ref not in circuit.done
-                        and circuit.parts[ref]["pins"][pin]["type"] == "power_out"), None)
+        near = [(net, "power_out"), *((far, "") for _, far in circuit.attached(net, "L"))]
+        unknown = next((ref for place, kind in near for ref, pin in circuit.nets.get(place, []) if ref not in circuit.done
+                        and re.match(r"(U|IC)\d", ref) and kind in circuit.parts[ref]["pins"][pin]["type"]), None)
+        if maker and "dropout" not in maker:
+            continue
         if unknown and not maker:
             circuit.ask(f"regulators.{unknown}", f"{unknown} makes {net}: what are its input pin, output pin and volts?")
             continue
@@ -97,8 +100,8 @@ def part_faults(circuit, op):
     for ref, part in circuit.parts.items():
         size = next((s for s in RESISTOR_WATTS if s in part["footprint"]), None)
         watts = float(op.watts.get(ref, [0])[-1].real)
-        limit = circuit.stat(ref, "watts", RESISTOR_WATTS.get(size))
-        if re.match(r"R\d", ref) and limit and watts > limit:
+        limit = circuit.stat(ref, "watts", RESISTOR_WATTS.get(size)) if re.match(r"R\d", ref) else None
+        if limit and watts > limit:
             yield finding("error", "resistor_overload", f"{ref} dissipates {watts:.3g} W and is rated {limit} W", [ref],
                           fix="Use a larger package or a higher value.")
         rating = re.search(r"(?<![\d.])(\d+(?:\.\d+)?) ?V\b", f"{part['value']} {part['fields'].get('Voltage', '')}")
@@ -163,14 +166,15 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
     faults = [*rail_faults(circuit, op), *regulator_faults(circuit, op), *part_faults(circuit, op), *faults]
     circuit.project.out.mkdir(parents=True, exist_ok=True)
     (circuit.project.out / "circuit.cir").write_text(circuit.deck(), encoding="utf-8")
-    result = {"rails": {net: {"volts": round3(last(op, net)), "plan": [round3(v) for v in plan], "settles_ms": settled.get(net)}
-                        for net, plan in rails(circuit).items()},
+    result = {"rails": {net: {"volts": round3(last(op, net)), "plan": [round3(v) for v in plan],
+                              "settles_ms": settled.get(net)} for net, plan in rails(circuit).items()},
               "sources": {f"{ref} {net}": {"volts": s["volts"], "amps": round3(-flow(op, ref, net)),
                                            "start_peak_amps": round3(-start.amps[ref, net].min())}
                           for (ref, net), s in circuit.sources.items()}} | circuit.verdict(faults)
     traced = [*(nets or []), *(n for n in rails(circuit) if n not in (nets or []))]
     scope = extra[0] if extra else start
-    columns = np.column_stack([scope.x.real, *(abs(scope.volts[n]) if test == "response" else scope.volts[n] for n in traced)])
+    columns = np.column_stack([scope.x.real, *(abs(scope.volts[n]) if test == "response" else scope.volts[n]
+                                               for n in traced)])
     np.savetxt(circuit.project.out / "scope.csv", columns, "%.6g", ",", comments="",
                header=",".join([{"start-up": "seconds", "sweep": "volts_in", "response": "hertz"}[test], *traced]))
     if nets or extra:

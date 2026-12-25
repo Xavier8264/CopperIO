@@ -29,7 +29,8 @@ def at(*spots):
 
 
 def shed(maps, area, air):
-    return sum(np.nansum(face * heat.film(face, air, math.sqrt(area), way)) for face, way in ((maps[0], "up"), (maps[-1], "down")))
+    return sum(np.nansum(face * heat.film(face, air, math.sqrt(area), way))
+               for face, way in ((maps[0], "up"), (maps[-1], "down")))
 
 
 def test_every_watt_leaves_the_board(build):

@@ -32,7 +32,7 @@ def rail_volts(net):
         return None
     if name.lstrip("+") in ("VBUS", "USB_VBUS", "VUSB"):
         return 5.0
-    found = re.search(r"(?:^|[_V ])([+-]?)(\d{1,2})(?:\.(\d+)V|V(\d*))(?=_|$)", name)
+    found = re.search(r"(?:^P?|[_V ])([+-]?)(\d{1,2})(?:\.(\d+)V|V(\d*))(?=_|$)", name)
     return found and float(f"{found[1]}{found[2]}.{found[3] or found[4] or 0}")
 
 
@@ -67,6 +67,9 @@ class Circuit:
         self.lines = ["Vss ss 0 dc 1 " + RAMP.format(1), ".options savecurrents rshunt=1e10 itl1=500"]
         self.flows, self.asks, self.assumed, self.sources, self.regulators = [], {}, {}, {}, []
         self.driven, self.done, self.leds, self.floating_enables = {self.ground}, set(), [], []
+        named = {*self.spec.get("regulators", {}), *self.spec.get("values", {}), *self.spec.get("closed", [])}
+        if named - self.parts.keys():
+            raise ValueError(f"Not in the circuit: {', '.join(sorted(named - self.parts.keys()))}")
         self.stated = {kind: {self.locate(key): v for key, v in self.spec.get(kind, {}).items()}
                        for kind in ("sources", "loads", "pins")}
         for ref, part in self.parts.items():
@@ -99,7 +102,7 @@ class Circuit:
         grouped = {}
         for key, item in self.asks.items():
             ref = (key.split(".") + [""])[1]
-            alike = re.sub(rf"\b{re.escape(ref)}\b", "#", key + item["ask"]) if ref else key
+            alike = re.sub(rf"\b{re.escape(ref)}\b", "#", f"{key} {item['ask']}") if ref else key
             grouped.setdefault(alike, item | {"refs": []})["refs"].append(ref)
         return [{k: v for k, v in item.items() if k != "refs" or len(v) > 1} for item in grouped.values()]
 
@@ -113,17 +116,16 @@ class Circuit:
             return [leaf for k, v in node.items() for leaf in leaves(v, f"{path}.{k}")] if isinstance(node, dict) else [
                 leaf for v in node for leaf in leaves(v, path)] if isinstance(node, list) else [path]
 
-        proven = tuple(self.spec.get("evidence", {}))
+        proven = tuple(f"{key}." for key in self.spec.get("evidence", {}))
         stated = dict.fromkeys(leaf for kind in ("sources", "loads", "regulators", "parts", "battery_mah", "air")
                                if kind in self.spec for leaf in leaves(self.spec[kind], kind))
         grouped = {}
         for key, value in self.assumed.items():
-            kind, _, rest = key.partition(".")
-            ref, _, name = rest.rpartition(".")
-            grouped.setdefault(f"{name or rest or kind} = {value:g}", []).append(ref)
-        return [f"{key}: stated without evidence" for key in stated if not f"{key}.".startswith(tuple(f"{p}." for p in proven))] \
-            + [f"{what}: assumed" + (f" for {', '.join(refs[:12])}{' ...' if refs[12:] else ''}" if refs[0] else "")
-               for what, refs in grouped.items()]
+            ref, _, name = key.partition(".")[2].rpartition(".")
+            grouped.setdefault(f"{name or key} = {value:g}", []).append(ref)
+        return [f"{key}: stated without evidence" for key in stated if not f"{key}.".startswith(proven)] + [
+            f"{what}: assumed" + (f" for {', '.join(refs[:12])}{' ...' if refs[12:] else ''}" if refs[0] else "")
+            for what, refs in grouped.items()]
 
     def verdict(self, faults):
         return {"findings": faults, "missing": self.missing(), "unverified": self.unverified()}
@@ -140,6 +142,10 @@ class Circuit:
     def value(self, ref, part):
         text = self.spec.get("values", {}).get(ref, part["value"])
         found = number(text)
+        if found is None:
+            unit = r"_(\d+(?:\.\d+)?[PNU])F(?=_|$)" if ref[0] == "C" else r"_(\d+(?:\.\d+)?[RKM]\d*)(?=_|$)"
+            inside = re.search(unit, text.upper())
+            found = inside and number(inside[1].lower() if ref[0] == "C" else inside[1])
         return self.ask(f"values.{ref}", f"What is the value of {ref} ({text or 'blank'})?") if found is None else found
 
     def net(self, part, pattern):
@@ -189,7 +195,11 @@ class Circuit:
         kinds = {i["type"] for i in part["pins"].values() if i["net"] == out}
         if not (stated or known or coils or part["symbol"].startswith("Regulator") or "power_out" in kinds):
             return
-        if not re.match(r"(U|IC|VR|PS|REG)\d", ref) or not source or not (out or coils):
+        if not source or not (out or coils):
+            if stated:
+                raise ValueError(f"regulators.{ref} needs its input and output pins")
+            return
+        if not stated and not re.match(r"(U|IC|VR|PS|REG)\d", ref):
             return
         self.done.add(ref)
         boost = any(net == source for _, net in coils)
@@ -207,7 +217,9 @@ class Circuit:
         above_adjust = divider and not any(is_ground(i["net"]) for i in part["pins"].values())
         if not volts and not (divider and reference):
             printed = [fixed_volts(name, rail_volts(rail)) for name in names]
-            volts = not divider and (printed[0] or printed[1]) or rail_volts(rail)
+            volts = not divider and (printed[0] or printed[1])
+            if not volts and (volts := rail_volts(rail)):
+                self.assume(f"regulators.{ref}.volts", volts)
             if divider or not volts:
                 key, what = ("vref", "feedback reference") if divider else ("volts", "output")
                 self.ask(f"regulators.{ref}.{key}", f"What is the {what} voltage of {ref} ({part['value']})?")
@@ -297,9 +309,9 @@ class Circuit:
             closed = ref in self.spec.get("closed", []) or "Bridged" in part["symbol"]
             nets = list(dict.fromkeys(i["net"] for i in part["pins"].values() if i["net"]))
             if len(nets) == 3:
-                self.add(ref, "R", nets[1], nets[2 if closed else 0], 0.05)
+                self.add(ref, "R", nets[1], nets[2 if closed else 0], self.stat(ref, "ohms", 0.05))
             elif closed and ends:
-                self.add(ref, "R", *ends, 0.05)
+                self.add(ref, "R", *ends, self.stat(ref, "ohms", 0.05))
         elif kind in ("D", "LED", "ZD") and not self.net(part, POWER):
             self.diodes(ref, part)
         elif kind in ("Q", "T", "M"):
@@ -321,7 +333,7 @@ class Circuit:
             prefix, order = "X", re.split(r"\s+(?:params:|\w+=)", header[2], flags=re.I)[0].split()
         else:
             type_ = header[2].upper()
-            prefix, order = ("D", "AK") if type_.startswith("D") else ("Q", "CBE") if "NP" in type_[:4] else ("M", "DGSS")
+            prefix, order = ("D", "AK") if type_[0] == "D" else ("Q", "CBE") if "NP" in type_[:4] else ("M", "DGSS")
         include = f'.include "{path}"'
         if include not in self.lines:
             self.lines.append(include)
@@ -342,7 +354,8 @@ class Circuit:
         led = bool(re.search(r"\bLED\b", f"{ref[:3]} {text}".replace("_", " ")))
         if led:
             guess = next((v for colour, v in LED_VOLTS.items() if colour in text), None)
-            volts = self.stat(ref, "vf", guess or 2.0, None if guess else f"What is the forward voltage of LED {ref} ({part['value']})?")
+            volts = self.stat(ref, "vf", guess or 2.0, None if guess else
+                              f"What is the forward voltage of LED {ref} ({part['value']})?")
         else:
             volts = self.stat(ref, "vf", 0.4 if "SCHOTTKY" in text else 0.9)
         amps = self.stat(ref, "amps", 0.01 if led else 1)
@@ -365,7 +378,7 @@ class Circuit:
 
     def polarity(self, ref, part):
         text = f"{part['value']} {part['symbol']} {part['fields'].get('Description', '')}".upper()
-        found = self.spec.get("parts", {}).get(ref, {}).get("type") or next((t for t, p in (
+        found = self.stat(ref, "type") or next((t for t, p in (
             ("npn", r"NPN"), ("pnp", r"PNP"), ("nmos", r"NMOS|N-CHANNEL|N-MOSFET"),
             ("pmos", r"PMOS|P-CHANNEL|P-MOSFET")) if re.search(p, text)), None)
         return found or self.ask(f"parts.{ref}.type", f"Is {ref} ({part['value']}) npn, pnp, nmos or pmos?")
@@ -398,8 +411,8 @@ class Circuit:
         high, low = self.net(part, r"V\+|VDD|VCC"), self.net(part, r"V-|VSS|VEE|GND")
         if not high or not low:
             return
-        pins = [i for _, i in sorted(part["pins"].items(), key=lambda p: (len(p[0]), p[0])) if i["net"] not in (high, low)
-                and i["type"] != "no_connect" or i["name"] in "+-"]
+        pins = [i for _, i in sorted(part["pins"].items(), key=lambda p: (len(p[0]), p[0]))
+                if i["net"] not in (high, low) and i["type"] != "no_connect" or i["name"] in ("+", "-")]
         up, down = self.nodes[high], self.nodes[low]
         for i in range(0, len(pins) - 2, 3):
             trio = {p["name"] if p["name"] in ("+", "-") else "out": p for p in pins[i:i + 3]}
@@ -407,17 +420,19 @@ class Circuit:
                 continue
             plus, minus = self.nodes[trio["+"]["net"]], self.nodes[trio["-"]["net"]]
             if trio["out"]["type"] == "open_collector":
-                self.add(ref, "B", trio["out"]["net"], low, f"I=0.5*(1+tanh(1e4*(v({minus})-v({plus}))))*"
-                                                            f"0.02*tanh((v({self.nodes[trio['out']['net']]})-v({down}))/0.1)")
+                pull = f"0.02*tanh((v({self.nodes[trio['out']['net']]})-v({down}))/0.1)"
+                self.add(ref, "B", trio["out"]["net"], low, f"I=0.5*(1+tanh(1e4*(v({minus})-v({plus}))))*{pull}")
                 continue
             x = f"a{len(self.lines)}"
             pole = 1e-3 / (6.2832 * self.stat(ref, "gbw_hz", 1e6))
-            self.lines += [f"B{len(self.lines)} 0 {x} I=1e-3*(v({plus})-v({minus}))-max(v({x})-v({up}),0)-min(v({x})-v({down}),0)",
+            limit = f"max(v({x})-v({up}),0)-min(v({x})-v({down}),0)"
+            self.lines += [f"B{len(self.lines)} 0 {x} I=1e-3*(v({plus})-v({minus}))-{limit}",
                            f"R{len(self.lines) + 1} {x} 0 1e8", f"C{len(self.lines) + 2} {x} 0 {pole:.4g}"]
             self.lines.append(f"B{len(self.lines)} {x}o 0 V=min(max(v({x}),v({down})),v({up}))")
             sense = f"V{len(self.lines)}"
             self.lines += [f"{sense} {x}o {x}r 0", f"R{len(self.lines) + 1} {x}r {self.nodes[trio['out']['net']]} 50",
-                           f"B{len(self.lines) + 2} {up} 0 I=max(i({sense}),0)", f"B{len(self.lines) + 3} {down} 0 I=min(i({sense}),0)"]
+                           f"B{len(self.lines) + 2} {up} 0 I=max(i({sense}),0)",
+                           f"B{len(self.lines) + 3} {down} 0 I=min(i({sense}),0)"]
             self.flows += [(ref, trio["out"]["net"], -1, f"i({sense})".lower()), (ref, high, 1, f"+i({sense})".lower()),
                            (ref, low, 1, f"-i({sense})".lower())]
             self.driven.add(trio["out"]["net"])
@@ -434,6 +449,7 @@ class Circuit:
                     volts = rail_volts(net)
                     if volts or holders[0].startswith("BT") or net in {r["input"] for r in self.regulators}:
                         pin = next(p for ref, p in pins if ref == holders[0])
+                        pin = self.parts[holders[0]]["pins"][pin]["name"].replace("Pin_", "") or pin
                         self.ask(f"sources.{holders[0]}.{pin}", f"What voltage does {holders[0]} supply to {net}?", volts)
                     if volts:
                         found[holders[0], net] = volts

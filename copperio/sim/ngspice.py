@@ -53,7 +53,8 @@ def child(deck, analyses):
         spice.ngSpice_Command(command.encode())
     for i, analysis in enumerate(analyses):
         spice.ngSpice_Command(analysis.encode())
-        spice.ngSpice_Command(f"write {Path(deck).with_suffix(f'.{i}')} {'allv' if analysis.startswith('ac') else ''}".encode())
+        kept = "allv" if analysis.startswith("ac") else ""
+        spice.ngSpice_Command(f"write {Path(deck).with_suffix(f'.{i}')} {kept}".encode())
         spice.ngSpice_Command(b"destroy all")
 
 
