@@ -1,0 +1,46 @@
+name: windows-emulator
+on: {push: {branches: [claude/project-thread-4pwths]}}
+permissions: {contents: read}
+jobs:
+  simavr:
+    runs-on: windows-2022
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install -q platformio
+          mkdir -p fw/src
+          cp copperio/starters/arduino/src/main.cpp fw/src/
+          mkdir fw/include
+          cat > fw/include/hardware.h <<'H'
+          #include <Arduino.h>
+          #define CONSOLE Serial
+          namespace board {
+          struct Line { const char *part; int pin; bool active_high; };
+          constexpr Line LEDS[] = {{"D1", 13, true}, {nullptr, -1, false}};
+          constexpr Line BUTTONS[] = {{nullptr, -1, false}};
+          inline void begin() { Serial.begin(115200); pinMode(13, OUTPUT); }
+          }
+          H
+          printf '[env:emulator]\nplatform = atmelavr\nboard = ATmega328P\nframework = arduino\nboard_build.f_cpu = 8000000L\n' > fw/platformio.ini
+          python -m platformio run -d fw -e emulator | tail -3
+          cat > try.py <<'P'
+          import sys, tempfile
+          from pathlib import Path
+          from unittest.mock import MagicMock
+          sys.modules["pcbnew"] = MagicMock()
+          from copperio import emulator
+          raw = emulator.capture
+          def loud(*args):
+              text, stopped = raw(*args)
+              print("RAW", repr(text), stopped)
+              return text, stopped
+          emulator.capture = loud
+          hw = {"chip": {"mcu": "atmega328p"}, "hz": 8e6, "pins": [{"role": "led", "part": "D1", "port": "PB5", "active_high": True}]}
+          with tempfile.TemporaryDirectory() as folder:
+              serial, levels, _ = emulator.avr(hw, Path("fw/.pio/build/emulator").resolve(), 3, [], Path(folder))
+          print("SERIAL", repr(serial), levels)
+          assert "ready" in serial and levels
+          P
+          pip install -q numpy numba scipy pillow
+          PYTHONPATH=. python try.py

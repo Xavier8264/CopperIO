@@ -81,7 +81,9 @@ def avr(hw, build, seconds, inputs, folder):
     (folder / "in.vcd").write_text("\n".join(rows) + "\n")
     command += ["-i", "in.vcd"] * bool(inputs) + ["-o", "out.vcd", build / "firmware.elf"]
     text, _ = capture(command, seconds, folder)
-    serial = "".join(line.removesuffix("..") + "\n" for line in re.findall(r"\x1b\[32m(.*?)\x1b\[0m", text))
+    # simavr shows line ends as dots, and colours what the chip prints except on Windows.
+    serial = "".join((green or plain).removesuffix("..") + "\n" for green, plain in re.findall(
+        r"^(?:\x1b\[32m(.*?)\x1b\[0m|([^\x1b\n]*\.))$", text, re.M))
     trace = (folder / "out.vcd").read_text() if (folder / "out.vcd").exists() else ""
     names = dict(re.findall(r"\$var wire +1 (\S) (\S+)", trace))
     levels, now = [], 0
