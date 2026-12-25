@@ -11,7 +11,7 @@ import pcbnew
 
 def library():
     base = Path(pcbnew.__file__).resolve()
-    bundled = [*base.parents[3].glob("*ngspice*.dll"), *(p for up in base.parents if up.name == "Contents"
+    bundled = [*Path(sys.base_prefix).glob("*ngspice*.dll"), *(p for up in base.parents if up.name == "Contents"
                for p in up.glob("PlugIns/sim/libngspice*.dylib"))]
     return str(bundled[0]) if bundled else "libngspice.so.0"
 
@@ -26,7 +26,7 @@ def run(lines, analyses, timeout=120):
         results = [read(deck.with_suffix(f".{i}")) for i in range(len(analyses))]
         if None in results:
             faults = [line for line in done.stdout.splitlines() if "error" in line.lower() or "singular" in line]
-            raise RuntimeError("The circuit did not solve: " + ("; ".join(faults[:6]) or done.stdout[-600:]))
+            raise RuntimeError("The circuit did not solve: " + ("; ".join(faults[:6]) or (done.stdout + done.stderr)[-600:]))
         return results
 
 
