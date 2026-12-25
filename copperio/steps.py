@@ -45,14 +45,17 @@ def standing(home, step):
 
 def allow(tool, project):
     """Raise unless the step this tool builds on is approved. Imported designs start with theirs approved."""
-    home, needed = Project(project), NEEDS.get(tool)
-    if not needed or home.spec.get("imported"):
+    needed = NEEDS.get(tool)
+    home = needed and Project(project)
+    if not needed or home.spec.get("imported") or standing(home, needed) == "approved":
         return
-    now = standing(home, needed)
-    if now != "approved" and home.spec.get("autopilot"):
-        approve(project, needed, by="autopilot")
-    elif now != "approved":
-        raise PermissionError(f"{tool} waits for the {needed} step, which is {now}. Show it to the user, then approve")
+    if home.spec.get("autopilot"):
+        problems = approve(project, needed, by="autopilot").get("findings")
+        if problems:
+            raise PermissionError(f"{tool} waits: {needed} has errors. " + "; ".join(p["message"] for p in problems))
+        return
+    raise PermissionError(f"{tool} waits for the {needed} step, which is {standing(home, needed)}. "
+                          "Show it to the user, then approve")
 
 
 def status(project: str) -> dict:

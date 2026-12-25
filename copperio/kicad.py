@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def child(node, key, default=None):
 
 
 def cli():
-    beside = Path(pcbnew.__file__).resolve().parents[3] / "kicad-cli.exe"
+    beside = Path(sys.base_prefix) / "kicad-cli.exe"
     mac = "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
     found = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli") or next(
         (str(p) for p in (beside, Path(mac)) if p.exists()), None)
@@ -147,9 +148,12 @@ class Project:
             name = str(child(net, "name")[1])
             for node in children(net, "node"):
                 ref, pin = str(child(node, "ref")[1]), str(child(node, "pin")[1])
+                function = str(child(node, "pinfunction", [0, ""])[1])
+                if MAJOR != "9":
+                    function = function.removesuffix(f"_{pin}")
                 if ref in parts:
                     parts[ref]["pins"][pin] = {
-                        "net": name, "name": str(child(node, "pinfunction", [0, ""])[1]),
+                        "net": name, "name": function,
                         "type": str(child(node, "pintype", [0, ""])[1])}
         return parts
 

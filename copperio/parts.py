@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,8 +20,14 @@ SMD = {"R": "Resistor_SMD:R", "C": "Capacitor_SMD:C", "L": "Inductor_SMD:L", "LE
 def fetch(url, body=None):
     headers = {"User-Agent": "copperio", "Content-Type": "application/json"}
     request = urllib.request.Request(url, headers=headers, data=body and json.dumps(body).encode())
-    with urllib.request.urlopen(request, timeout=30) as reply:
-        return json.load(reply)
+    for pause in (1, 2, 0):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return json.load(reply)
+        except urllib.error.URLError as problem:
+            if not pause or getattr(problem, "code", 500) < 500:
+                raise
+            time.sleep(pause)
 
 
 def jlc(query, limit):
