@@ -49,7 +49,7 @@ A clean report means those checks passed. It does not mean the board works: look
   had not seen, CopperIO caught 7 and KiCad alone 6; of 25 on an earlier board, 13 and 8. The checks were then improved
   and now catch 51 of those 56, but a new kind of mistake will often get past them. Have every design reviewed.
 - [False alarms](benchmark/REAL_BOARDS.md): what the checks said about boards other people published.
-- [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed and routed again.
+- [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed, routed again and improved.
 
 These also show where CopperIO falls short.
 
@@ -114,7 +114,8 @@ It runs the KiCad version the boards were last saved with: 9, 10 or 11.
 ## Limits
 
 - Schematics connect parts by net labels, not drawn wires.
-- The router suits boards of a few hundred pads. Dense ones can end with open connections, which it names with the reason.
+- The router suits boards of a few hundred pads. Dense ones can end with open connections, which it names with the reason;
+  `improve` keeps working on them and closes most.
 - Differential pairs run side by side but are not length matched; `check` reports the difference.
 - `search_parts` covers JLCPCB/LCSC, and Mouser with a `MOUSER_API_KEY`.
 - EAGLE and PADS imports need KiCad 10 or 11. On KiCad 11 an imported board can lose teardrops; the import says so.

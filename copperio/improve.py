@@ -112,7 +112,7 @@ def attempt(home, dice, keep, design, seconds):
         if len(overlaps(board)) > clashes or any(from_chip(board, near[ref], design)[0] > max(2, gap)
                                                  for ref, gap in gaps.items()):
             return None
-        lift_copper(board, near)
+        lift_copper(board, near, [])
     fixed = {t.m_Uuid.AsString() for t in board.GetTracks() if t.IsLocked() or coupled(board, t.GetNetCode())
              or is_via(t) and any(p.GetNetCode() == t.GetNetCode() and p.HitTest(t.GetPosition()) for p in router.fixed
                                   if is_pad(p))}

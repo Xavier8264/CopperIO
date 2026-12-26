@@ -16,7 +16,7 @@ from copperio.router import route
 
 
 from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
-from copperio.layout import place
+from copperio.layout import lift_copper, place
 from copperio.pairs import offset
 from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
@@ -108,6 +108,17 @@ def test_crowding_counts_copper_beyond_the_room_and_undoes_cleanly():
     assert _spread(load, room, 2.0, 0.0, 0.0, 8.0, 8.0, 16.0) == 0
     worse = _spread(load, room, 2.0, 2.0, 2.0, 4.0, 4.0, 3.0)
     assert worse == pytest.approx(9 / 4) and _spread(load, room, 2.0, 2.0, 2.0, 4.0, 4.0, -3.0) == pytest.approx(-worse)
+
+
+def test_new_part_lifts_the_copper_it_lands_on(sensor):
+    board = Project(sensor[0]).load()
+    under = next(t for t in board.GetTracks() if t.GetNetname() == "CC1" and t.GetLayer() == pcbnew.F_Cu)
+    part = board.FindFootprintByReference("D1")
+    part.Move(under.GetStart() - next(iter(part.Pads())).GetPosition())
+    before = [t.GetNetname() for t in board.GetTracks()]
+    lift_copper(board, set(), ["D1"])
+    after = [t.GetNetname() for t in board.GetTracks()]
+    assert after.count("CC1") < before.count("CC1") and after.count("+3V3") > 0
 
 
 def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
@@ -205,7 +216,8 @@ def test_pour_can_fill_part_of_a_layer(sensor, tmp_path):
     left, top = origin(board)
     boxes = {net: fill.BBox() for net, fill in area.items()}
     assert boxes["+3V3"].GetLeft() >= left + 25 * MM and boxes["+3V3"].GetBottom() <= top + 28 * MM
-    assert boxes["GND"].GetWidth() > 40 * MM and not area["GND"].Collide(point(board, 32, 20), 0)
+    filled = {z.GetNetname(): z.CalculateFilledArea() for z in board.Zones() if z.IsOnLayer(pcbnew.B_Cu)}
+    assert boxes["GND"].GetWidth() > 40 * MM and filled["+3V3"] > 50 * MM ** 2
 
 
 def test_no_cooling_vias_where_a_footprint_has_its_own(sensor):

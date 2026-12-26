@@ -393,7 +393,7 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     if freedom:
         arrange(pcb, netlist, freedom, spacing, effort)
     moved = {r for r, was in before.items() if r in shapes and state(shapes[r]) != was}
-    lift_copper(pcb, moved)
+    lift_copper(pcb, moved, added)
     if pours is not None or new:
         draw_pours(pcb, default_pours(pcb, netlist) if pours is None else pours)
     pcb.BuildConnectivity()
@@ -416,10 +416,11 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
             "overlaps": overlaps(pcb), "near": near, "open_connections": pcb.GetConnectivity().GetUnconnectedCount(False)}
 
 
-def lift_copper(board, moved):
-    """Take up unlocked copper of nets on moved parts, and any other copper their pads now touch."""
-    pads = [p for f in board.GetFootprints() if f.GetReference() in moved for p in f.Pads()]
-    nets = {p.GetNetname() for p in pads if not is_ground(p.GetNetname())}
+def lift_copper(board, moved, added):
+    """Take up unlocked copper of nets on moved parts, and any other copper that pads of moved or added parts touch."""
+    shapes = {f.GetReference(): f for f in board.GetFootprints()}
+    pads = [p for ref in {*moved, *added} & shapes.keys() for p in shapes[ref].Pads()]
+    nets = {p.GetNetname() for ref in moved for p in shapes[ref].Pads() if not is_ground(p.GetNetname())}
     for track in list(board.GetTracks()):
         layers = [pcbnew.F_Cu, pcbnew.B_Cu] if track.Type() == pcbnew.PCB_VIA_T else [track.GetLayer()]
         hit = any(p.IsOnLayer(layer) and p.GetEffectiveShape(layer).Collide(track.GetEffectiveShape(layer), 200000)

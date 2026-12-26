@@ -237,3 +237,34 @@ R149 p n39 0.05
 B161 n11 0 I=0.01*tanh(v(n11)/0.3)""".splitlines()[1:]
     op, = ngspice.run(lines, ["op"])
     assert op["v(n10)"][0] == pytest.approx(12, abs=0.1) and op["v(n11)"][0] == pytest.approx(4.96, abs=0.01)
+
+
+def test_soft_started_supply_solves(board):
+    """A P-channel FET held off by a PNP until its supply is back; ngspice gave up when both started switched on."""
+    fet = lambda d, g, s: part("AO4407A", f"D={d} G={g} S={s}", "Transistor_FET:IRF7404", Description="P-Channel MOSFET")
+    parts = {
+        "J1": part("Conn", "=12V_IN =GND"), "Q1": fet("12V_IN", "GND", "+12V"), "Q2": fet("VM", "GATE", "+12V"),
+        "Q3": part("SS8550", "B=BASE E=+12V C=GATE", Description="PNP"),
+        "R1": part("100k", "=GATE =GND"), "R2": part("10k", "=BASE =+12V"), "R3": part("4.7k", "=+12V =BASE"),
+        "U1": part("Buck", "VIN:power_in=+12V SW:power_out=SW GND:power_in=GND"), "L1": part("10uH", "=SW =+5V", "Device:L"),
+        "D1": part("SS54", "K=SW A=GND", "Device:D_Schottky"),
+        "U2": part("AP2112K-3.3", "VIN:power_in=+5V GND:power_in=GND VOUT:power_out=+3V3"),
+        "U3": part("MCU", "VDD:power_in=+3V3 VREG_VIN:power_in=+3V3 VREG_VOUT:power_out=+1V1 GND:power_in=GND"),
+        "J2": part("Conn", "=VM =GND"), "J3": part("Conn", "=+5V =GND")}
+    rails = electrical.simulate_circuit(
+        board(parts, sources={"J1.1": {"volts": 12, "amps": 5}}, loads={"J2.1": 0.4, "J3.1": 2.5, "U3.VDD": 0.03},
+              parts={"Q1": {"rds_on": 0.013}, "Q2": {"rds_on": 0.013}}, rails={"VM": [11, 12.6]},
+              regulators={"U1": {"input": "VIN", "output": "SW", "volts": 4.96, "max": 5, "efficiency": 0.9},
+                          "U2": {"input": "VIN", "output": "VOUT", "volts": 3.3, "dropout": 0.4, "max": 0.6},
+                          "U3": {"input": "VREG_VIN", "output": "VREG_VOUT", "volts": 1.1, "dropout": 0.3, "max": 0.1}}),
+        milliseconds=5)["rails"]
+    assert rails["VM"]["volts"] == pytest.approx(11.9, abs=0.2) and rails["+5V"]["volts"] == pytest.approx(4.96, abs=0.02)
+
+
+@pytest.mark.parametrize("kind,gate,rail", [("NMOS", "+5V", "GND"), ("PMOS", "GND", "+5V")])
+def test_transistor_passes_on_the_current_it_takes(board, kind, gate, rail):
+    other = "+5V" if rail == "GND" else "GND"
+    circuit = Circuit(board({"J1": J5V, "Q1": part(kind, f"D=OUT G={gate} S={rail}"), "R1": part("100", f"=OUT ={other}")}))
+    op, = circuit.run("op")
+    assert electrical.flow(op, "Q1", "OUT") == pytest.approx(-electrical.flow(op, "R1", "OUT"), rel=0.1)
+    assert abs(electrical.flow(op, "R1", "OUT")) > 0.04
