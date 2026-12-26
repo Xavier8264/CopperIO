@@ -234,7 +234,7 @@ def arrange(board, parts, freedom, spacing, effort, leash=math.inf, seeds=range(
     table = np.zeros((grid.height + 1, grid.width + 1))
     table[1:, 1:] = outside.cumsum(0).cumsum(1)
     left, top = origin(board)
-    shapes = list(board.GetFootprints())
+    shapes = sorted(board.GetFootprints(), key=lambda f: f.GetReference())
     index = {s.GetReference(): i for i, s in enumerate(shapes)}
     pos = np.array([[(s.GetPosition().x - left) / MM, (s.GetPosition().y - top) / MM] for s in shapes])
     rects, pads, nets, sides = np.zeros((len(shapes), 4, 4)), [], [], []

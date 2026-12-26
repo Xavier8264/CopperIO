@@ -60,6 +60,15 @@ def test_parts_sit_by_the_pin_they_serve(sensor):
     assert all(float(text.split()[0]) < 4 for text in sensor[2]["near"].values())
 
 
+def test_the_same_design_is_placed_the_same_way(tmp_path):
+    spots = []
+    for name in ("a", "b"):
+        project = str(tmp_path / name / "x.kicad_pro")
+        schematic(project, **SENSOR)
+        spots.append(place(project, {"size": [45, 32]}, effort=0.1)["parts"])
+    assert spots[0] == spots[1]
+
+
 def test_required_width_is_kept_away_from_pins(sensor):
     board = Project(sensor[0]).load()
     lengths = {}
@@ -79,7 +88,7 @@ def test_moving_a_part_lifts_only_its_copper(sensor, tmp_path):
     place(str(copy), parts={"D1": {"at": [x, y + 0.5]}})
     after = [t.GetNetname() for t in Project(copy).load().GetTracks()]
     assert before["LED_A"] and "LED_A" not in after and after.count("CC1") == before["CC1"]
-    assert route(str(copy), seconds=60)["open"] == {}
+    assert improve(str(copy), minutes=0.7)["improved"]["open"] == 0
 
 
 def test_improving_moves_only_small_loose_parts_and_never_makes_it_worse(sensor, tmp_path):
