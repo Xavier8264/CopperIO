@@ -73,10 +73,19 @@ def trouble(board, router, missing, dice):
 
 
 def from_chip(board, shape, design):
-    """Distance from a part to the nearest chip pin on its nets, ground aside."""
-    chips = [p for f in board.GetFootprints() if design.kind(f.GetReference()) == "U" for p in f.Pads()]
-    return min((distance(p.GetPosition(), c.GetPosition()) for p in shape.Pads() for c in chips
-                if p.GetNetCode() == c.GetNetCode() and not is_ground(p.GetNetname())), default=0)
+    """A part's distance to the nearest chip pin on its nets, ground aside, and that pin."""
+    chips = [(f.GetReference(), p) for f in board.GetFootprints() if design.kind(f.GetReference()) == "U" for p in f.Pads()]
+    return min(((distance(p.GetPosition(), c.GetPosition()), f"{ref}.{c.GetNumber()}") for p in shape.Pads()
+                for ref, c in chips if p.GetNetCode() == c.GetNetCode() and not is_ground(p.GetNetname())), default=(0, ""))
+
+
+def anchor(board, design):
+    """Tie each capacitor close to a chip pin to that pin, unless the design already says which it serves."""
+    for shape in board.GetFootprints():
+        ref = shape.GetReference()
+        if ref in design.parts and design.kind(ref) == "C" and not design.parts[ref]["fields"].get("Near"):
+            gap, pin = from_chip(board, shape, design)
+            design.parts[ref]["fields"]["Near"] = pin if gap < 5 else ""
 
 
 def attempt(home, dice, keep, design, seconds):
@@ -90,12 +99,14 @@ def attempt(home, dice, keep, design, seconds):
     reach = dice.choice(REACH)
     near = {ref: shape for ref, shape in small_parts(board, design, keep).items()
             if min(distance(p.GetPosition(), spot) for p in shape.Pads()) < reach}
-    clashes, gaps = len(overlaps(board)), {ref: from_chip(board, shape, design) for ref, shape in near.items()}
-    if near and dice.random() < 0.8:
+    near = {ref: near[ref] for ref in dice.sample(sorted(near), dice.randint(0, len(near)))}
+    clashes, gaps = len(overlaps(board)), {ref: from_chip(board, shape, design)[0] for ref, shape in near.items()
+                                             if design.kind(ref) == "C"}
+    if near:
         arrange(board, design.parts, dict.fromkeys(near, 3), dice.uniform(0.1, 0.6), 0.2, dice.choice(LEASH),
                 [dice.randrange(1 << 30)])
-        if len(overlaps(board)) > clashes or any(from_chip(board, shape, design) > max(2, gaps[ref])
-                                                 for ref, shape in near.items()):
+        if len(overlaps(board)) > clashes or any(from_chip(board, near[ref], design)[0] > max(2, gap)
+                                                 for ref, gap in gaps.items()):
             return None
         lift_copper(board, near)
     fixed = {t.m_Uuid.AsString() for t in board.GetTracks() if t.IsLocked() or coupled(board, t.GetNetCode())
@@ -122,6 +133,7 @@ def climb(folder, seed, seconds, keep):
     dice, until = random.Random(seed), time.time() + seconds
     board = best.load()
     design = Circuit(board_netlist(board), best.spec)
+    anchor(board, design)
     top = score(trial, board, design)
     fewest = sum(open_nets(board, FABS[best.spec.get("fab", "jlcpcb")], set(range(1, board.GetNetCount())))[1].values())
     while (left := until - time.time()) > 0:
