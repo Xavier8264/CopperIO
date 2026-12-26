@@ -170,6 +170,9 @@ class VECTOR2I(tuple):
     def __sub__(self, other):
         return VECTOR2I(self[0] - other[0], self[1] - other[1])
 
+    def __truediv__(self, by):
+        return VECTOR2I(self[0] / by, self[1] / by)
+
 
 def VECTOR2I_MM(x, y):
     return VECTOR2I(round(x * MM), round(y * MM))

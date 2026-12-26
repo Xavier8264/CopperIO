@@ -585,6 +585,14 @@ def dangling(board):
     return [t for t in board.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and links.TestTrackEndpointDangling(t, True)]
 
 
+def pitch_for(router):
+    """Grid pitch in mm: fine on small boards, coarser on large ones."""
+    box = frame(router.board)
+    size = box.GetWidth() / MM * box.GetHeight() / MM * len(router.cu)
+    finest = min(net.width + net.clearance for net in router.nets.values())
+    return 0.05 if size < 5_000 else 0.1 if finest < 0.6 else 0.15
+
+
 def route(project: str, nets: list[str] | None = None, fresh: bool = False, seconds: float = 180) -> dict:
     """Route the board. By default finishes only what is open and keeps all copper already there.
     nets limits the work to those nets. fresh takes up their unlocked copper first and lays it again.
@@ -606,10 +614,7 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     fab = FABS[home.spec.get("fab", "jlcpcb")]
     router = Router(board, fab, 1.0)
     thermal_vias(router, codes)
-    box = frame(board)
-    size = box.GetWidth() / MM * box.GetHeight() / MM * board.GetCopperLayerCount()
-    finest = min(net.width + net.clearance for net in router.nets.values())
-    pitch = 0.05 if size < 5_000 else 0.1 if finest < 0.6 else 0.15
+    pitch = pitch_for(router)
     paired, tips = lay_pairs(Router(board, fab, pitch), codes)
     laid = lay(board, fab, pitch, codes, deadline, tips)
     make_room(board, fab, pitch, codes, laid, deadline, tips)

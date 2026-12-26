@@ -12,6 +12,7 @@ from .placer import anneal
 from .raster import Grid
 
 OWN = "copperio"
+FILL = 0.5  # the share of a copper layer that tracks can fill before routing gets hard
 TURN = {"bottom": 0, "right": 90, "top": 180, "left": 270}
 
 
@@ -221,8 +222,9 @@ def courtyard(shape):
     return poly.BBox() if poly.OutlineCount() else shape.GetBoundingBox(False)
 
 
-def arrange(board, parts, freedom, spacing, effort):
-    """Anneal the parts in `freedom` ({ref: 1 slides in x, 2 in y, 3 free}); all others stay put."""
+def arrange(board, parts, freedom, spacing, effort, leash=math.inf, seeds=range(4)):
+    """Anneal the parts in `freedom` ({ref: 1 slides in x, 2 in y, 3 free}); all others stay put. leash is the farthest
+    any may go, in mm."""
     grid = Grid(board, 0.25, margin=0)
     outside = np.ones((grid.height, grid.width), bool)
     rows, columns, mask = grid.window(outline(board))
@@ -234,7 +236,7 @@ def arrange(board, parts, freedom, spacing, effort):
     table = np.zeros((grid.height + 1, grid.width + 1))
     table[1:, 1:] = outside.cumsum(0).cumsum(1)
     left, top = origin(board)
-    shapes = list(board.GetFootprints())
+    shapes = sorted(board.GetFootprints(), key=lambda f: f.GetReference())
     index = {s.GetReference(): i for i, s in enumerate(shapes)}
     pos = np.array([[(s.GetPosition().x - left) / MM, (s.GetPosition().y - top) / MM] for s in shapes])
     rects, pads, nets, sides = np.zeros((len(shapes), 4, 4)), [], [], []
@@ -277,11 +279,24 @@ def arrange(board, parts, freedom, spacing, effort):
         near.append((next((k for k in mine if nets[k] == nets[goal]), mine[0]), goal))
     near = np.array(near, np.int64).reshape(-1, 2)
     free = np.array([freedom.get(s.GetReference(), 0) for s in shapes])
+    poured = {z.GetNetname() for z in board.Zones() if not z.GetIsRuleArea()}
+    rules = {n: board.GetDesignSettings().m_NetSettings.GetEffectiveNetClass(n) for n in names}
+    wire = np.array([0 if n in poured or is_ground(n) else (r.GetTrackWidth() + r.GetClearance()) / MM
+                     for n, r in rules.items()] or [0.0], float)
+    layers = sum(board.GetLayerType(l) != pcbnew.LT_POWER for l in board.GetEnabledLayers().CuStack())
+    solid = np.array([sum((p.GetBoundingBox().GetWidth() / MM + 0.2) * (p.GetBoundingBox().GetHeight() / MM + 0.2)
+                          * (layers if p.HasHole() else 1) for p in s.Pads()) for s in shapes])
+    side = max(2.0, max(outside.shape) * grid.pitch / 40)
+    edges = lambda count: np.minimum((np.arange(int(count * grid.pitch / side) + 2) * side / grid.pitch).astype(int), count)
+    down, across = edges(grid.height), edges(grid.width)
+    room = np.diff(np.diff(table[np.ix_(down, across)], axis=0), axis=1)
+    room = FILL * layers * grid.pitch ** 2 * (np.outer(np.diff(down), np.diff(across)) - room)
     best = None
-    for seed in range(4):
+    for seed in seeds:
         trial, turn = pos.copy(), np.zeros(len(shapes), np.int64)
+        crowd = np.zeros(room.shape), room, side, wire, solid
         cost = anneal(trial, turn, free, np.array(sides), rects, pads, by_part, part_starts, nets, by_net, net_starts,
-                      weights, near, table, grid.pitch, int(effort * 15000 * max(1, (free > 0).sum())), seed)
+                      weights, near, table, grid.pitch, crowd, float(leash), int(effort * 15000 * max(1, (free > 0).sum())), seed)
         if best is None or cost < best[0]:
             best = cost, trial, turn
     for i, shape in enumerate(shapes):
@@ -351,6 +366,9 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     unknown = parts.keys() - netlist.keys()
     if unknown:
         raise ValueError(f"No such parts: {', '.join(sorted(unknown))}")
+    if added:
+        home.save(pcb)
+        pcb = home.load()  # KiCad 11 tells the track widths of saved nets only
     shapes = {f.GetReference(): f for f in pcb.GetFootprints()}
     state = lambda f: (f.GetPosition().x, f.GetPosition().y, f.GetOrientationDegrees(), f.IsFlipped())
     before = {r: state(f) for r, f in shapes.items() if r not in added}
