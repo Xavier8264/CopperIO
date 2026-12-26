@@ -15,6 +15,7 @@ from .circuit import Circuit
 from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin, pcbnew
 from .layout import arrange, courtyard, lift_copper, overlaps, tidy_labels
 from .router import drc, finish, is_pad, is_via, lay, open_nets, pitch_for, prune, route
+from .steps import standing
 
 VIA_MM = 3  # a via counts as much as this many mm of track
 REACH = (1.5, 3, 5, 8)
@@ -74,9 +75,11 @@ def trouble(board, router, missing, dice):
 
 def from_chip(board, shape, design):
     """A part's distance to the nearest chip pin on its nets, ground aside, and that pin."""
-    chips = [(f.GetReference(), p) for f in board.GetFootprints() if design.kind(f.GetReference()) == "U" for p in f.Pads()]
+    chips = [(f.GetReference(), p) for f in board.GetFootprints() if design.kind(f.GetReference()) == "U"
+             for p in f.Pads()]
     return min(((distance(p.GetPosition(), c.GetPosition()), f"{ref}.{c.GetNumber()}") for p in shape.Pads()
-                for ref, c in chips if p.GetNetCode() == c.GetNetCode() and not is_ground(p.GetNetname())), default=(0, ""))
+                for ref, c in chips if p.GetNetCode() == c.GetNetCode() and not is_ground(p.GetNetname())),
+               default=(0, ""))
 
 
 def anchor(board, design):
@@ -179,12 +182,14 @@ def places(board):
 
 def improve(project: str, minutes: float = 10, keep: list[str] | None = None) -> dict:
     """Place and route in a loop, before the user approves the placement: route what is open, then nudge small parts
-    (resistors, capacitors, diodes, transistors) where tracks are stuck or take detours, route there again, and keep only
-    what scores better in KiCad's DRC, open connections, layout warnings and copper, in that order. Plugs, chips, lights, locked
-    parts and those named in keep stay put. Stops after `minutes`, or when several rounds find nothing better;
-    call it again to go on. Parts it moved need the user's approval, also when the placement had it before."""
+    (resistors, capacitors, diodes, transistors) where tracks are stuck or take detours, route there again, and keep
+    only what scores better in KiCad's DRC, open connections, layout warnings and copper, in that order. Plugs, chips,
+    lights, locked parts and those named in keep stay put; once the placement is approved every part does, and only
+    tracks change. Stops after `minutes`, or when several rounds find nothing better; call it again to go on."""
     home, started = Project(project), time.time()
     before = places(home.load())
+    if standing(home, "placement") == "approved":
+        keep = list(before)
     if open_nets(board := home.load(), FABS[home.spec.get("fab", "jlcpcb")], set(range(1, board.GetNetCount())))[1]:
         route(project, seconds=min(180, minutes * 20))
     board = home.load()
@@ -195,9 +200,8 @@ def improve(project: str, minutes: float = 10, keep: list[str] | None = None) ->
         idle, top, turn = 0 if found < top else idle + 1, found, turn + workers
     after = places(home.load())
     label = lambda s: dict(zip(("drc_errors", "open", "layout_warnings", "copper_mm"), s))
-    return {"routed": label(first), "improved": label(top), "moved": {r: {"from": before[r], "to": after[r]}
-                                                                        for r in after if after[r] != before[r]},
-            "seconds": round(time.time() - started)}
+    moved = {ref: {"from": before[ref], "to": after[ref]} for ref in after if after[ref] != before[ref]}
+    return {"routed": label(first), "improved": label(top), "moved": moved, "seconds": round(time.time() - started)}
 
 
 TOOLS = [improve]

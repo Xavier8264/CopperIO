@@ -22,7 +22,7 @@ from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
 from copperio.server import run_tool
 from copperio.silkscreen import silkscreen
-from copperio.spec import spec
+from copperio.spec import record, spec
 
 SENSOR = json.loads((Path(__file__).parents[1] / "examples/sensor.json").read_text())
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path d="M0 0H20V10H0Z M5 2H15V8H5Z"/></svg>'
@@ -89,9 +89,17 @@ def test_improving_moves_only_small_loose_parts_and_never_makes_it_worse(sensor,
     result = improve(str(home.pro), minutes=0.7, keep=["R6"])
     after, report = places(home.load()), kicad_drc(home)
     moved = {ref for ref in after if after[ref] != before[ref]}
-    assert moved == result["moved"].keys() and all(ref[0] in "RCQ" for ref in moved) and not moved & {"R4", "R6"}
+    assert moved == result["moved"].keys()
+    assert all(ref[0] in "RC" for ref in moved) and not moved & {"R4", "R6"}
     assert list(result["improved"].values()) <= list(result["routed"].values())
     assert report["unconnected_items"] == [] and not [v for v in report["violations"] if v["severity"] == "error"]
+
+
+def test_improving_leaves_an_approved_placement_alone(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    spec(str(home.pro), {"brief": "sensor"})
+    record(str(home.pro), {"approved": {"placement": {"contents": steps.contents(home, "placement"), "by": "the user"}}})
+    assert improve(str(home.pro), minutes=0.4)["moved"] == {} and steps.standing(home, "placement") == "approved"
 
 
 def test_crowding_counts_copper_beyond_the_room_and_undoes_cleanly():

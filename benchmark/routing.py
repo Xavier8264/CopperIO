@@ -50,7 +50,8 @@ def one(source, seconds, minutes):
             done = improve(str(home.pro), minutes, keep)
             after, still_open = drc(home)
             left.append(still_open)
-    cells = [source.stem, *size, *left, before, after, round(copper), round(done["improved"]["copper_mm"]), len(done["moved"])]
+    cells = [source.stem, *size, *left, before, after, round(copper), round(done["improved"]["copper_mm"]),
+             len(done["moved"])]
     return f"| {' | '.join(map(str, cells))} |"
 
 
