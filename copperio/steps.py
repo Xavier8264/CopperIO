@@ -7,7 +7,7 @@ from .kicad import Project, pcbnew
 from .spec import RESERVED, record
 
 STEPS = ("spec", "schematic", "placement", "routing", "release")
-NEEDS = {"schematic": "spec", "place": "schematic", "route": "placement"}
+NEEDS = {"schematic": "spec", "place": "schematic", "improve": "schematic", "route": "placement"}
 
 
 def contents(home, step):

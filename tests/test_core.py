@@ -1,13 +1,17 @@
 import json
 import re
+import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from copperio import checks, steps
+from copperio.improve import improve, places
 from copperio.kicad import MM, Project, origin, pcbnew, point, run
 from copperio.layout import place
 from copperio.pairs import offset
+from copperio.placer import _spread
 from copperio.router import route
 from copperio.schematic import schematic
 from copperio.server import run_tool
@@ -70,6 +74,25 @@ def test_moving_a_part_lifts_only_its_copper(sensor, tmp_path):
     after = [t.GetNetname() for t in Project(copy).load().GetTracks()]
     assert before["LED_A"] and "LED_A" not in after and after.count("CC1") == before["CC1"]
     assert route(str(copy), seconds=60)["open"] == {}
+
+
+def test_improving_moves_only_small_loose_parts_and_never_makes_it_worse(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    place(str(home.pro), parts={"R4": {"lock": True}})
+    before = places(home.load())
+    result = improve(str(home.pro), minutes=0.7, keep=["R6"])
+    after, report = places(home.load()), kicad_drc(home)
+    moved = {ref for ref in after if after[ref] != before[ref]}
+    assert moved == result["moved"].keys() and all(ref[0] in "RCQ" for ref in moved) and not moved & {"R4", "R6"}
+    assert list(result["improved"].values()) <= list(result["routed"].values())
+    assert report["unconnected_items"] == [] and not [v for v in report["violations"] if v["severity"] == "error"]
+
+
+def test_crowding_counts_copper_beyond_the_room_and_undoes_cleanly():
+    load, room = np.zeros((4, 4)), np.full((4, 4), 1.0)
+    assert _spread(load, room, 2.0, 0.0, 0.0, 8.0, 8.0, 16.0) == 0
+    worse = _spread(load, room, 2.0, 2.0, 2.0, 4.0, 4.0, 3.0)
+    assert worse == pytest.approx(9 / 4) and _spread(load, room, 2.0, 2.0, 2.0, 4.0, 4.0, -3.0) == pytest.approx(-worse)
 
 
 def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):

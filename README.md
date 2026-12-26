@@ -16,7 +16,7 @@ the ground below) and about silkscreen close to pads. It has not been built.*
 |---|---|
 | Brief and facts, with looked-up sources | `spec` |
 | Real parts, live stock and prices, new parts from a datasheet | `search_parts` `search_library` `pinout` `create_part` `bom` |
-| Schematic, placement, routing, silkscreen | `schematic` `place` `route` `silkscreen` `view` |
+| Schematic, placement, routing, silkscreen | `schematic` `place` `route` `improve` `silkscreen` `view` |
 | Checks: KiCad ERC and DRC, factory limits, circuit and layout mistakes, parts | `check` `dismiss` `review` |
 | Simulation: circuit, power, copper, heat | `simulate_circuit` `simulate_power` `simulate_copper` `simulate_heat` |
 | Case round the board, with fit checks: STEP, STL, DXF | `make_case` `view_case` |
