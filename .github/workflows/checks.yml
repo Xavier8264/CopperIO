@@ -17,6 +17,19 @@ jobs:
           "$RUNNER_TEMP/copperio/bin/python" -m pytest -q
           "$RUNNER_TEMP/copperio/bin/python" benchmark/run.py --write
           cat benchmark/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+  newer-boards:
+    strategy: {fail-fast: false, matrix: {kicad: ["10.0", 11.0.0-rc1]}}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save the benchmark board with a newer KiCad
+        run: |
+          chmod -R a+rwX benchmark/board
+          docker run --rm -v "$PWD/benchmark/board:/board" -w /board "kicad/kicad:${{ matrix.kicad }}" sh -c \
+            'kicad-cli sch upgrade --force node.kicad_sch && kicad-cli pcb upgrade --force node.kicad_pcb'
+          grep -o 'generator_version "[^"]*"' benchmark/board/node.kicad_pcb
+      - uses: ./
+        with: {projects: benchmark/board, only: circuit layout}
   kicad-docker:
     strategy: {fail-fast: false, matrix: {kicad: [10.0-full, 11.0.0-rc1-full]}}
     runs-on: ubuntu-24.04
@@ -34,3 +47,31 @@ jobs:
           PY=$(ls -d "/c/Program Files/KiCad/"*/bin/python.exe | tail -1)
           "$PY" -m pip install -q --user ".[test]"
           "$PY" -m pytest -q -p no:cacheprovider
+  windows-emulators:
+    runs-on: windows-2022
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          choco install kicad -y --no-progress > /dev/null || true
+          for chip in xtensa riscv32; do
+            curl -s -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/espressif/qemu/releases/latest |
+              grep -o "https://[^\"]*$chip-softmmu[^\"]*x86_64-w64-mingw32.tar.xz" | head -1 | xargs curl -sL | tar xJ
+          done
+          export COPPERIO_QEMU="$(cygpath -w "$PWD/qemu/bin")" COPPERIO_EMULATORS=1
+          PY=$(ls -d "/c/Program Files/KiCad/"*/bin/python.exe | tail -1)
+          "$PY" -m pip install -q --user ".[test]"
+          "$PY" -m pytest -q -p no:cacheprovider tests/test_firmware.py -k emulator
+  kicad-mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: |
+          curl -sL -o "$RUNNER_TEMP/kicad.dmg" \
+            https://downloads.kicad.org/kicad/macos/explore/stable/download/kicad-unified-universal-11.0.0-rc1.dmg
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/kicad" "$RUNNER_TEMP/kicad.dmg"
+          cp -R "$RUNNER_TEMP/kicad/KiCad" /Applications/
+          pip install -q ".[test]"
+          pytest -q -p no:cacheprovider
