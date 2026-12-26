@@ -55,7 +55,7 @@ def crossed_uart(c):
 
 def bus_lines(c):
     """The two nets of every RS-485 or CAN transceiver."""
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         pins = {p["name"].upper(): p["net"] for p in c.parts[ref]["pins"].values()}
         for one, other, sign in (("A", "B", "DE"), ("CANH", "CANL", "CANH")):
             if {one, other, sign} <= pins.keys():
@@ -73,7 +73,7 @@ def bus_termination(c):
 
 def surges(c):
     buses = {net: ref for ref, nets in bus_lines(c) for net in nets}
-    for ref in filter(lambda r: c.kind(r) == "J", c.parts):
+    for ref in c.of("J"):
         part = c.parts[ref]
         usb = "USB" in (part["symbol"] + part["footprint"]).upper()
         nets = {p["net"] for p in part["pins"].values() if p["net"] in buses
@@ -86,7 +86,7 @@ def surges(c):
 
 def switched_off(c):
     """Enables and resets tied to the level that keeps the chip off."""
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         for pin in c.parts[ref]["pins"].values():
             name = re.sub(r"[~{}#/]|_N$", "", pin["name"].upper())
             low = name != pin["name"].upper() or name.startswith("N")
@@ -98,7 +98,7 @@ def switched_off(c):
 
 
 def converters(c):
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         pins = c.parts[ref]["pins"].values()
         switched = {p["net"] for p in pins if re.fullmatch(SWITCH, p["name"].upper())}
         for coil, net in (found for switch in switched for found in c.across(switch, "L")):
@@ -144,7 +144,7 @@ def crystal_pins(c):
 
 
 def shorted_switches(c):
-    for ref in filter(lambda r: c.kind(r) == "SW", c.parts):
+    for ref in c.of("SW"):
         nets = {p["net"] for p in c.parts[ref]["pins"].values()}
         if len(nets) == 2 and any(map(is_ground, nets)) and any(map(c.is_supply, nets)):
             yield finding("error", "switch_shorts_supply", f"{ref} shorts {' to '.join(sorted(nets))} when closed",

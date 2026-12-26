@@ -76,11 +76,11 @@ class Router:
         self.graphics = [*board.GetDrawings(), *(g for f in board.GetFootprints() for g in f.GraphicalItems())]
 
     def mask(self, item, layer, grow):
-        poly = pcbnew.SHAPE_POLY_SET()
         if isinstance(item, pcbnew.ZONE):
             poly = pcbnew.SHAPE_POLY_SET(item.Outline())
             poly.Inflate(int(grow * MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 5000)
         else:
+            poly = pcbnew.SHAPE_POLY_SET()
             item.TransformShapeToPolygon(poly, layer, int(grow * MM), 5000, pcbnew.ERROR_OUTSIDE)
         return self.grid.window(poly)
 
@@ -217,9 +217,9 @@ class Router:
         for layer in zone.GetLayerSet().CuStack():
             fill = zone.GetFilledPolysList(layer)
             for i in range(fill.OutlineCount()):
-                area = pcbnew.SHAPE_POLY_SET(fill.Outline(i))
+                area, level = pcbnew.SHAPE_POLY_SET(fill.Outline(i)), self.cu.index(layer)
 
-                def inside(items, area=area, layer=layer, level=self.cu.index(layer), code=zone.GetNetCode()):
+                def inside(items, area=area, layer=layer, level=level, code=zone.GetNetCode()):
                     return [n for n, item in enumerate(items) if isinstance(item, tuple) and item[:2] == (code, level)
                             and item[4] is not zone and area.Collide(item[3], 0) or not isinstance(item, tuple) and
                             item.Type() != pcbnew.PCB_ZONE_T and item.GetNetCode() == code and item.IsOnLayer(layer)
@@ -229,7 +229,6 @@ class Router:
                 core.Inflate(-int(0.15 * MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 5000)
                 rows, columns, mask = self.grid.window(core)
                 y, x = np.nonzero(mask)
-                level = self.cu.index(layer)
                 cells = level * self.shape[1] * self.shape[2] + (y + rows.start) * self.shape[2] + x + columns.start
                 found.append((zone.GetNetCode(), level, cells, area, zone, inside))
         return found
@@ -293,7 +292,8 @@ class Router:
                 own_vias[y, x] = net.code
 
         def commit(path, pad=None, link=None):
-            net.paths.append(self.shape_path(net, path, (wide != 0) & (wide != net.code) | close & (used > 0), pad) | {"link": link, "era": net.era})
+            blocked = (wide != 0) & (wide != net.code) | close & (used > 0)
+            net.paths.append(self.shape_path(net, path, blocked, pad) | {"link": link, "era": net.era})
             reserve(net.paths[-1]["vias"])
 
         for path in net.paths:
@@ -398,23 +398,28 @@ class Router:
         self.apply(net, -1)
         net.paths = [path for path in net.paths if net.poured and id(path) not in bad]
 
+    def spot(self, cell):
+        return pcbnew.VECTOR2I(*self.grid.spot(*cell))
+
+    def track(self, start, end, width, layer, code):
+        track = pcbnew.PCB_TRACK(self.board)
+        track.SetStart(self.spot(start))
+        track.SetEnd(self.spot(end))
+        track.SetWidth(int(width * MM))
+        track.SetLayer(layer)
+        track.SetNetCode(code)
+        self.board.Add(track)
+        return track
+
     def write(self):
         """Draw the paths as tracks and vias, and return them."""
         made = []
-        spot = lambda cell: pcbnew.VECTOR2I(*self.grid.spot(*cell))
         for net in self.nets.values():
             for path in net.paths:
                 for layer, a, b, width in path["runs"]:
-                    track = pcbnew.PCB_TRACK(self.board)
-                    track.SetStart(spot(a))
-                    track.SetEnd(spot(b))
-                    track.SetWidth(int(width * MM))
-                    track.SetLayer(self.cu[layer])
-                    track.SetNetCode(net.code)
-                    self.board.Add(track)
-                    made.append(track)
+                    made.append(self.track(a, b, width, self.cu[layer], net.code))
             for cell in {cell for path in net.paths for cell in path["vias"]}:
-                made.append(add_via(self.board, spot(cell), net))
+                made.append(add_via(self.board, self.spot(cell), net))
         return made
 
 

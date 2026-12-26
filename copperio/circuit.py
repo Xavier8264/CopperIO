@@ -41,6 +41,9 @@ class Circuit:
         return {"RN": "R", "FB": "L", "LED": "D", "X": "Y", "P": "J", "CN": "J", "USB": "J", "IC": "U",
                 "JP": "SW", "SB": "SW", "S": "SW"}.get(prefix, prefix)
 
+    def of(self, kind):
+        return [ref for ref in self.parts if self.kind(ref) == kind]
+
     def volts(self, net):
         if net in self.known:
             return self.known[net]
@@ -110,14 +113,14 @@ class Circuit:
     def crystals(self):
         """The two signal nets of every crystal; oscillators with a supply pin are left out."""
         found = {}
-        for ref in filter(lambda r: self.kind(r) == "Y", self.parts):
+        for ref in self.of("Y"):
             pins = [p for p in self.parts[ref]["pins"].values() if not is_ground(p["net"])]
             ends = sorted({p["net"] for p in pins if not p["net"].startswith("unconnected-")})
             if len(ends) == 2 and all(p["type"] == "passive" for p in pins) and not any(map(self.is_supply, ends)):
                 found[ref] = ends
         return found
 
-    def describe(self, node, net):
+    def describe(self, node):
         ref, pin = node
         part = self.parts[ref]
         if len(part["pins"]) == 2:
@@ -141,7 +144,7 @@ def crossed_pairs(c):
 
 def regulator_voltage(c):
     """A fixed regulator whose part number states another voltage than the rail it feeds."""
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         part = c.parts[ref]
         stated = re.search(r"-(\d\.\d)$", part["value"])
         for net in {p["net"] for p in part["pins"].values() if p["type"] == "power_out"}:
@@ -172,7 +175,7 @@ def polarity(part):
 
 
 def supply_capacitors(c):
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         wanted = {}
         for number_, pin in c.parts[ref]["pins"].items():
             if pin["type"] in ("power_in", "power_out") and pin["name"] != "FB" and pin["net"] and not is_ground(
@@ -199,7 +202,7 @@ def shared_capacitors(c):
 
 
 def regulator_output(c):
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         pins = c.parts[ref]["pins"].values()
         if not any(re.fullmatch("VIN?|IN", p["name"].upper()) for p in pins):
             continue
@@ -212,7 +215,7 @@ def regulator_output(c):
 
 
 def grounded_reference(c):
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         for pin in c.parts[ref]["pins"].values():
             if re.fullmatch(r"AREF|VREF\+?|(V?REF|VREF_)OUT", pin["name"].upper()) and is_ground(pin["net"]):
                 yield finding("error", "reference_grounded", f"{ref} {pin['name']} is a voltage reference tied to "
@@ -220,7 +223,7 @@ def grounded_reference(c):
 
 
 def transistor_gates(c):
-    for ref in filter(lambda r: c.kind(r) == "Q", c.parts):
+    for ref in c.of("Q"):
         pins = c.parts[ref]["pins"].values()
         source = {p["net"] for p in pins if p["name"].startswith("S")}
         drain = {p["net"] for p in pins if p["name"].startswith("D")}
@@ -337,7 +340,7 @@ def rating(part):
 
 
 def capacitor_stress(c):
-    for ref in filter(lambda r: c.kind(r) == "C", c.parts):
+    for ref in c.of("C"):
         part = c.parts[ref]
         if len(part["pins"]) != 2:
             continue
@@ -442,12 +445,12 @@ def unverified(c, spec):
     chips = [r for r in c.parts if c.kind(r) in ("U", "Q")]
     supplies = {p["net"] for r in chips for p in c.parts[r]["pins"].values() if p["type"].startswith("power_in")}
     drawn = [r for r in c.parts if c.parts[r]["symbol"].startswith("local:")]
-    unrated = [r for r in c.parts if c.kind(r) == "C" and not rating(c.parts[r])]
+    unrated = [r for r in c.of("C") if not rating(c.parts[r])]
     unordered = [r for r in c.parts if c.kind(r) not in ("H", "TP", "SW", "") and not any(
         c.parts[r]["fields"].get(k) for k in ("LCSC", "MPN", "Manufacturer Part Number", "Mfr. Part #"))]
     stated = [f"{kind}.{key}" for kind in ("sources", "loads", "regulators") for key in spec.get(kind, {})]
     told = [key for key, claim in spec.get("evidence", {}).items() if claim == "the user"]
-    unruled = [r for r in c.parts if c.kind(r) == "U" and not c.rules(r)]
+    unruled = [r for r in c.of("U") if not c.rules(r)]
     unquoted = [f"{ref}.{rule['pin']}" for ref, rules in c.told.items() for rule in rules if not rule.get("found")]
     lists = {"No rules from the datasheet, so what the chip itself asks for was not checked; add them to the spec's "
              "chips": unruled,

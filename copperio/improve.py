@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .boardrules import RULES, Layout, fiducials
 from .circuit import Circuit
-from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin, pcbnew
+from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin
 from .layout import arrange, courtyard, lift_copper, overlaps, tidy_labels
 from .router import drc, finish, is_pad, is_via, lay, open_nets, pitch_for, prune, route
 from .steps import standing

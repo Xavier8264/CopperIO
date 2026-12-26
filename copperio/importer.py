@@ -12,8 +12,8 @@ from pathlib import Path
 
 from . import drawing
 from .history import new_net, project_files, snapshot
-from .kicad import (FIELDS, MAJOR, MM, Project, board_netlist, edges, library_table, net_count, pcbnew, run, size_mm,
-                    standard)
+from .kicad import (FIELDS, MAJOR, MM, Project, add_shape, board_netlist, edges, library_table, net_count, pcbnew, run,
+                    size_mm, standard)
 from .spec import record
 
 LIBRARY = "imported"
@@ -142,14 +142,9 @@ def close_outline(board):
     loose, lines = [p for p, count in ends.items() if count % 2], []
     while len(loose) > 1:
         a, b = min(((a, b) for i, a in enumerate(loose) for b in loose[i + 1:]), key=lambda pair: math.dist(*pair))
-        line = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
-        line.SetStart(pcbnew.VECTOR2I(*a))
-        line.SetEnd(pcbnew.VECTOR2I(*b))
-        line.SetLayer(pcbnew.Edge_Cuts)
-        line.SetWidth(MM // 20)
-        board.Add(line)
+        lines.append(add_shape(board, pcbnew.SHAPE_T_SEGMENT, pcbnew.Edge_Cuts, pcbnew.VECTOR2I(*a), pcbnew.VECTOR2I(*b),
+                               width=MM // 20))
         loose = [p for p in loose if p not in (a, b)]
-        lines.append(line)
     if edges(board).OutlineCount():
         return lines
     for line in lines:

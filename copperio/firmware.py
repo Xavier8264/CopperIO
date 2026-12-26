@@ -436,8 +436,8 @@ def make_firmware(project: str, framework: str | None = None, chip: str | None =
 
     The pin file (include/hardware.h, hardware.py, app.overlay or the .yaml) names every wired pin after its net and is
     rewritten each time; run this again when the board changes. The program beside it is written once, as a self-test
-    that lights each LED, scans I2C (not when emulated) and reports buttons, and is yours to change. Pins the code uses are checked against
-    the board.
+    that lights each LED, scans I2C (not when emulated) and reports buttons, and is yours to change. Pins the
+    code uses are checked against the board.
     framework: arduino (default), espidf, zephyr, micropython, circuitpython or esphome. Changing it starts afresh and
     keeps the old project as firmware-<framework>. chip: which part, when there are several processors.
     board: a PlatformIO board id (Zephyr board for zephyr) instead of the one chosen for the chip.
@@ -492,7 +492,8 @@ def make_firmware(project: str, framework: str | None = None, chip: str | None =
     return {"folder": str(folder), "framework": framework, "chip": f"{chip['ref']} {chip['mcu']}",
             "board": chip["zephyr"] if framework == "zephyr" else chip["board"], "crystal_hz": hw["hz"], "pins": pins,
             "findings": findings, "unverified": hw["unverified"],
-            "next": {"zephyr": f"build_firmware, or west build -b {chip['zephyr']} {folder}", "esphome": f"build_firmware to check it, then esphome run {folder / home.name}.yaml",
+            "next": {"zephyr": f"build_firmware, or west build -b {chip['zephyr']} {folder}",
+                     "esphome": f"build_firmware to check it, then esphome run {folder / home.name}.yaml",
                      "micropython": "copy the .py files to the chip", "circuitpython": "copy the .py files to CIRCUITPY"}.get(
                          framework, "build_firmware, then run_firmware or flash_firmware")}
 
@@ -547,8 +548,8 @@ def build_firmware(project: str, emulator: bool = False) -> dict:
 
 def run_firmware(project: str, seconds: float = 5, press: dict | None = None) -> dict:
     """Build the firmware and run it on an emulated chip: ATmega, ESP32, ESP32-C3, RP2040, STM32F1 and STM32F4 with
-    Arduino, and the ESP32s with ESP-IDF. Gives the text it prints and when each LED changes. Only the processor is emulated: sensors and other parts
-    on the board do not answer.
+    Arduino, and the ESP32s with ESP-IDF. Gives the text it prints and when each LED changes. Only the processor is
+    emulated: sensors and other parts on the board do not answer.
     press: {"SW1": [from, to]} holds a button between those seconds."""
     folder, hw = opened(project)
     if not emulated(hw):

@@ -19,7 +19,7 @@ from PIL import ImageOps
 
 from .checks import signed
 from .history import project_files, version_of
-from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, pcbnew, run, size_mm
+from .kicad import FABS, MAJOR, MM, Project, add_shape, fill_zones, net_count, outline, pcbnew, rectangles, run, size_mm
 from .parts import library_pads
 
 ORDER = {
@@ -294,15 +294,6 @@ def export_factory(project: str, factory: str = "") -> dict:
             "unverified": [*unsure, "part rotations: compare each polarised part with the factory's placement preview"]}
 
 
-
-def box_poly(left, top, right, bottom):
-    poly = pcbnew.SHAPE_POLY_SET()
-    poly.NewOutline()
-    for x, y in ((left, top), (right, top), (right, bottom), (left, bottom)):
-        poly.Append(round(x), round(y))
-    return poly
-
-
 def edge(shape, along, vertical, last):
     """Where a board's first or last edge lies at one position along it."""
     box = shape.BBox()
@@ -363,12 +354,7 @@ def add_pad(board, at, size, drill=0, layer=pcbnew.F_Cu):
 
 def draw(board, layer, points, width):
     for a, b in zip(points, points[1:]):
-        line = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
-        line.SetStart(pcbnew.VECTOR2I(*map(round, a)))
-        line.SetEnd(pcbnew.VECTOR2I(*map(round, b)))
-        line.SetLayer(layer)
-        line.SetWidth(width)
-        board.Add(line)
+        add_shape(board, pcbnew.SHAPE_T_SEGMENT, layer, *(pcbnew.VECTOR2I(*map(round, p)) for p in (a, b)), width=width)
 
 
 def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebites", rail_mm: float = 5) -> dict:
@@ -432,7 +418,7 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
     bottom = top + rows * height + (rows - 1) * gap
     ends = (top - gap - rail, bottom + gap + rail)
     for low, high in ((ends[0], top - gap), (bottom + gap, ends[1])):
-        sheet.BooleanAdd(box_poly(left, low, right, high))
+        sheet.BooleanAdd(rectangles([(left, low, right, high)]))
     half = 2.5 * MM
     for vertical, places, count, lanes, size in ((True, down, rows, cols, height), (False, across, cols, rows, width)):
         for place in places:
@@ -445,7 +431,7 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
                     first = far + shift - size - gap if seam else ends[0] + rail
                     second = near + shift if seam < count else ends[1] - rail
                     a, b = place + offset - half, place + offset + half
-                    sheet.BooleanAdd(box_poly(a, first, b, second) if vertical else box_poly(first, a, second, b))
+                    sheet.BooleanAdd(rectangles([(a, first, b, second) if vertical else (first, a, second, b)]))
                     for step in range(7):
                         at = round(place + (step - 3) * 0.8 * MM)
                         for own, last, base in ((seam, True, shift - size - gap), (seam < count, False, shift)):

@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from .evidence import squeeze, words
-from .kicad import MM, Project, Quoted, child, children, dump, parse, pcbnew, share
+from .kicad import MM, Project, Quoted, child, children, dump, parse, pcbnew, share, size_mm
 
 CATALOG = "https://jlcsearch.tscircuit.com/api/search"
 LIBRARY = "https://easyeda.com/api/products/{}/components?version=6.4.19.5"
@@ -194,10 +194,15 @@ def pinout(symbol_name: str, footprint_name: str = "", project: str = "") -> dic
         shape = footprint(name, project)
         pads = {p.GetNumber() for p in shape.Pads()} - {""}
         box = shape.GetCourtyard(pcbnew.F_CrtYd).BBox()
-        result |= {"footprint": name, "size_mm": [round(box.GetWidth() / MM, 2), round(box.GetHeight() / MM, 2)],
+        result |= {"footprint": name, "size_mm": size_mm(box),
                    "pins_without_pad": sorted({p["number"] for p in found} - pads),
                    "pads_without_pin": sorted(pads - {p["number"] for p in found})}
     return result
+
+
+def effects(size=1.27, hide=False, justify=None):
+    return ["effects", ["font", ["size", size, size]], *([["justify", justify]] if justify else []),
+            *([["hide", "yes"]] if hide else [])]
 
 
 def create_part(project: str, name: str, pins: list[dict], pads: list[dict], body: list[float],
@@ -214,8 +219,8 @@ def create_part(project: str, name: str, pins: list[dict], pads: list[dict], bod
         raise ValueError(f"{', '.join(strange)}: not on page {page} of {datasheet} or the pages beside it")
     library, folder = home.dir / "local.kicad_sym", home.dir / "local.pretty"
     folder.mkdir(parents=True, exist_ok=True)
-    text = lambda key, value, y, hide=False: ["property", Quoted(key), Quoted(value), ["at", 0, y, 0], [
-        "effects", ["font", ["size", 1.27, 1.27]], *([["hide", "yes"]] if hide else [])]]
+    text = lambda key, value, y, hide=False: ["property", Quoted(key), Quoted(value), ["at", 0, y, 0],
+                                          effects(hide=hide)]
     rows = (len(pins) + 1) // 2
     top, half = (rows - 1) * 1.27, 10.16
     drawn = []
@@ -223,7 +228,7 @@ def create_part(project: str, name: str, pins: list[dict], pads: list[dict], bod
         left = i < rows
         y = round(top - 2.54 * (i if left else i - rows), 2)
         drawn.append(["pin", pin["type"], "line", ["at", -half - 2.54 if left else half + 2.54, y, 0 if left else 180],
-                      ["length", 2.54], *([[key, Quoted(str(pin[key])), ["effects", ["font", ["size", 1.27, 1.27]]]]
+                      ["length", 2.54], *([[key, Quoted(str(pin[key])), effects()]
                                            for key in ("name", "number")])])
     node = ["symbol", Quoted(name), ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
             text("Reference", reference, top + 5.08), text("Value", name, top + 2.54),

@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .kicad import MM, Project, pcbnew
+from .kicad import MM, Project, pcbnew, size_mm
 
 KEEP = 30
 SKIP = re.compile(r"(^|/)(output|\..*|.*-backups|fp-info-cache|~.*\.lck|.*\.kicad_prl)(/|$)")
@@ -147,7 +147,7 @@ def layout(home):
         else:
             net["length_mm"] = round(net["length_mm"] + track.GetLength() / MM, 3)
     box = board.GetBoardEdgesBoundingBox()
-    whole = {"size_mm": [round(box.GetWidth() / MM, 2), round(box.GetHeight() / MM, 2)],
+    whole = {"size_mm": size_mm(box),
              "layers": board.GetCopperLayerCount(), "zones": len(board.Zones())}
     return parts, nets, whole
 

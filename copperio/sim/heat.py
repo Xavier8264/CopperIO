@@ -141,7 +141,8 @@ def simulate_heat(project: str, load: str = "typical", max_c: float = 85, pictur
             limit = circuit.stat(ref, "max_c", 125)
             if entry["junction_c"] > limit:
                 faults.append(finding("error", "part_too_hot",
-                                      f"{ref} reaches {entry['junction_c']} C inside, limit {limit} C", [ref], fix="Lower its losses, or give it more copper and vias under its thermal pad."))
+                                      f"{ref} reaches {entry['junction_c']} C inside, limit {limit} C", [ref],
+                                      fix="Lower its losses, or give it more copper and vias under its thermal pad."))
         parts.append(entry)
     hottest = np.unravel_index(np.nanargmax(maps), maps.shape)
     if maps[hottest] > max_c:

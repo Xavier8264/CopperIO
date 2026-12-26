@@ -120,13 +120,7 @@ def lay_pairs(router, codes):
             for net, way in ((plus, shift), (minus, -shift)):
                 spots = offset(line, way)
                 for i, (a, b) in enumerate(zip(spots, spots[1:])):
-                    track = pcbnew.PCB_TRACK(board)
-                    track.SetStart(pcbnew.VECTOR2I(*router.grid.spot(*a)))
-                    track.SetEnd(pcbnew.VECTOR2I(*router.grid.spot(*b)))
-                    track.SetWidth(int(width * MM))
-                    track.SetLayer(layer)
-                    track.SetNetCode(net.code)
-                    board.Add(track)
+                    track = router.track(a, b, width, layer, net.code)
                     tips[track.m_Uuid.AsString()] = [a] * (i == 0) + [b] * (i == len(spots) - 2)
             total += np.linalg.norm(np.diff(line, axis=0), axis=1).sum() * router.grid.pitch
             router.fixed = [*board.GetPads(), *board.GetTracks()]

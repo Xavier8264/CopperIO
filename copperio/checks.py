@@ -327,7 +327,7 @@ def digest(home):
             chips[ref] = {"value": part["value"], "footprint": part["footprint"],
                           "datasheet": part["fields"].get("Datasheet", ""),
                           "pins": [f"{n} {p['name']} = {p['net']}" for n, p in part["pins"].items()]}
-    nets = {net: [design.describe(node, net) for node in nodes] for net, nodes in design.nets.items()
+    nets = {net: [design.describe(node) for node in nodes] for net, nodes in design.nets.items()
             if len(nodes) > 1 and not is_ground(net)}
     return {"instructions": REVIEW, **{k: about[k] for k in ("brief", "requirements", "assumptions") if k in about},
             "chips": chips, "nets": nets, "earlier_findings": about.get("review", {}).get("findings", [])}
