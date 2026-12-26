@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -60,3 +61,18 @@ def test_program_runs_on_an_emulated_chip(tmp_path):
     assert [line.split(" at ")[0] for line in ran["leds"]] == ["D1 on", "D1 off"]
     (tmp_path / "firmware/src/main.cpp").write_text("void setup() { nothing(); }\nvoid loop() {}\n")
     assert "firmware_compile" in codes(build_firmware(project))
+
+
+@pytest.mark.skipif("COPPERIO_EMULATORS" not in os.environ, reason="each emulator is a large download")
+@pytest.mark.parametrize("symbol,led,ground,shows_pins", [
+    ("MCU_RaspberryPi:RP2040", "GPIO25", "GND", True), ("MCU_ST_STM32F1:STM32F103C8Tx", "PC13", "VSS", True),
+    ("MCU_ST_STM32F4:STM32F405RGTx", "PC13", "VSS", True), ("RF_Module:ESP32-C3-WROOM-02", "IO7", "GND", False),
+    ("RF_Module:ESP32-WROOM-32", "IO4", "GND", False)])
+def test_every_emulator(tmp_path, symbol, led, ground, shows_pins):
+    schematic(str(tmp_path), {"U1": {"symbol": symbol}, "R1": {"symbol": "Device:R", "value": "1k", "footprint": "0402"},
+                              "D1": {"symbol": "Device:LED", "footprint": "0603"}},
+              {"LED": [f"U1.{led}", "R1.1"], "LED_A": ["R1.2", "D1.A"], "GND": ["D1.K", f"U1.{ground}"]})
+    make_firmware(str(tmp_path))
+    ran = run_firmware(str(tmp_path), 3)
+    assert "self-test" in ran["serial"] and "ready" in ran["serial"]
+    assert not shows_pins or [line.split()[1] for line in ran["leds"]][:2] == ["on", "off"]

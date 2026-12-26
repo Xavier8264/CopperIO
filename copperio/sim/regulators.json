@@ -39,5 +39,6 @@
  "TPS61040": {"vref": 1.233, "source": "https://www.ti.com/lit/ds/symlink/tps61040.pdf"},
  "TPS6107": {"vref": 0.5, "source": "https://www.ti.com/lit/ds/symlink/tps61070.pdf"},
  "TPS6213": {"vref": 0.8, "source": "https://www.ti.com/lit/ds/symlink/tps62130.pdf"},
- "TPS6216": {"vref": 0.8, "source": "https://www.ti.com/lit/ds/symlink/tps62162.pdf"}
+ "TPS6216": {"vref": 0.8, "source": "https://www.ti.com/lit/ds/symlink/tps62162.pdf"},
+ "TLV62569": {"vref": 0.6, "source": "https://www.ti.com/lit/ds/symlink/tlv62569.pdf"}
 }

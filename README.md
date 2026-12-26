@@ -34,16 +34,20 @@ No tool can promise that an AI never makes things up. CopperIO is built so that 
 - KiCad and CopperIO's own rules decide whether a check passes. The assistant cannot mark one as passed.
 - A number from a datasheet needs the document, the page and the exact words. CopperIO opens the document and looks them up.
 - Pin names of a new part are refused when they are not in its datasheet. Part numbers are compared with the live catalogue.
+- `check` tests each chip against rules from its datasheet, CopperIO's own and those the assistant adds with quotes. Chips
+  without any are listed.
 - What could not be confirmed is listed as `unverified`, and a check that could not run as `not_run`. Neither counts as a pass.
 - Each step waits until you approve the one before. Where the client supports it, the question goes to you directly.
-- Factory files are marked `DRAFT` until the board has had an independent review and you have signed it off.
+- Factory files are marked `DRAFT` until the board has passed every check and simulation, had an independent review, and
+  you have signed it off.
 
 A clean report means those checks passed. It does not mean the board works: look it over and build a prototype.
 
 ## Measured
 
-- [Fault benchmark](benchmark/RESULTS.md): mistakes put into working boards. On 25 the checks had not seen, CopperIO
-  caught 13 at first and KiCad alone 8.
+- [Fault benchmark](benchmark/RESULTS.md): mistakes put into working boards. Of 31 the checks had not seen, on a board they
+  had not seen, CopperIO caught 7 and KiCad alone 6; of 25 on an earlier board, 13 and 8. The checks were then improved
+  and now catch 51 of those 56, but a new kind of mistake will often get past them. Have every design reviewed.
 - [False alarms](benchmark/REAL_BOARDS.md): what the checks said about boards other people published.
 - [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed and routed again.
 
@@ -69,7 +73,14 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"
 claude mcp add copperio -- $py -m copperio
 ```
 
-**macOS and anything else**, with Docker (KiCad for macOS brings a Python that is too old):
+**macOS** with KiCad 11 and Python 3.11 or newer:
+
+```sh
+pipx install "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
+claude mcp add copperio -- copperio
+```
+
+**Anything else**, including KiCad 9 and 10 on macOS, whose Python is too old, with Docker:
 
 ```sh
 docker build -t copperio "https://github.com/Xavier8264/CopperIO.git"
@@ -98,6 +109,8 @@ Every tool is also a command: `copperio check my-board`, `copperio route my-boar
   with: {projects: hardware/my-board, fab: jlcpcb}
 ```
 
+It runs the KiCad version the boards were last saved with: 9, 10 or 11.
+
 ## Limits
 
 - Schematics connect parts by net labels, not drawn wires.
@@ -105,8 +118,10 @@ Every tool is also a command: `copperio check my-board`, `copperio route my-boar
 - Differential pairs run side by side but are not length matched; `check` reports the difference.
 - `search_parts` covers JLCPCB/LCSC, and Mouser with a `MOUSER_API_KEY`.
 - EAGLE and PADS imports need KiCad 10 or 11. On KiCad 11 an imported board can lose teardrops; the import says so.
-- The tests run on Linux with KiCad 9, 10 and 11 and on Windows. The Docker image has not been tried on a Mac, and of the
-  chip emulators only the ATmega one was tried on Windows.
+- The tests run on Linux with KiCad 9, 10 and 11, on Windows with KiCad 10 and on a Mac with KiCad 11. The Docker image and
+  the chip emulators have not been tried on a Mac.
+- The rules in `check` miss new kinds of mistake: 24 of 31 on the last hidden set. Datasheet rules in `chips` and a review
+  by a person cover what they miss.
 - Nobody has built a board, printed a case or flashed a chip made with CopperIO yet.
 
 CopperIO was inspired by [Cuprio](https://cuprio.dev), a hosted product. It is not connected with it and shares no code.

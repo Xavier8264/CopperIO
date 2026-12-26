@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from copperio import checks, circuit
-from copperio.kicad import MAJOR, Project
+from copperio.kicad import MAJOR, MM, Project, pcbnew
+from copperio.spec import spec
 
 BOARD = Path(__file__).parent.parent / "benchmark/board"
 OFFLINE = ["erc", "drc", "fab", "circuit", "layout", "review"]
@@ -68,6 +69,66 @@ def test_supply_on_ground_is_wrong_unless_the_chip_runs_below_ground():
 def test_usb_lines_on_pins_the_symbol_does_not_name(minus, plus, crossed):
     chip = part("ESP32-C3-MINI-1", IO18=(minus, "bidirectional"), IO19=(plus, "bidirectional"))
     assert codes({"U1": chip}) == crossed
+
+
+def test_buses_need_strong_pull_ups():
+    chip = lambda: part("X", VDD=("+3V3", "power_in"), SDA=("SDA", "bidirectional"))
+    parts = {"U1": chip(), "U2": chip(), "C1": two("1uF", "+3V3", "GND"), "C2": two("100nF", "+3V3", "GND")}
+    assert codes(parts | {"R1": two("470k", "SDA", "+3V3")}) == ["i2c_weak_pullup"]
+    assert codes(parts | {"R1": two("4.7k", "SDA", "+3V3")}) == []
+
+
+def test_each_supply_input_needs_a_small_capacitor():
+    chip = part("X", VCC=("+5V", "power_in"), AVCC=("+5V", "power_in"))
+    parts = {"U1": chip, "C1": two("10uF", "+5V", "GND"), "C2": two("100nF", "+5V", "GND")}
+    assert codes(parts) == ["shared_decoupling"]
+    assert codes(parts | {"C3": two("100nF", "+5V", "GND")}) == []
+
+
+def test_regulator_needs_an_output_capacitor():
+    parts = {"U1": part("X", VIN=("+5V", "power_in"), VO=("+3V3", "power_out")), "C1": two("10uF", "+5V", "GND")}
+    assert codes(parts | {"C2": two("100nF", "+3V3", "GND")}) == ["regulator_output"]
+    assert codes(parts | {"C2": two("22uF", "+3V3", "GND")}) == []
+
+
+def test_datasheet_rules_from_the_spec(tmp_path):
+    (tmp_path / "sheet.txt").write_text("The chip select input must be tied to VCC through a resistor.")
+    rule = {"pin": "~{CS}", "need": "pullup", "why": "needs a pull-up", "severity": "warning", "source": "sheet.txt",
+            "quote": "chip select input must be tied to VCC"}
+    chips = spec(str(tmp_path), {"chips": {"U1": [rule, rule | {"pin": "CS2", "quote": "words that are not there"}]}})
+    parts = {"U1": part("X", **{"~{CS}": ("CS", "input")}), "U2": part("Y", OUT=("CS", "output"))}
+    assert codes(parts | {"R1": two("10k", "CS", "+3V3")}, chips) == ["chip_rule_pin"]
+    assert codes({"U1": parts["U1"]}, chips) == ["chip_rule", "chip_rule_pin"]
+    unsure = "; ".join(circuit.unverified(circuit.Circuit(parts, chips), chips))
+    assert "not found: U1.CS2" in unsure and unsure.count("U1.") == 1 and "chips: U2" in unsure
+    for bad in ({"need": "magic"}, {"need": "capacitor"}):
+        with pytest.raises(ValueError, match="need is one of"):
+            spec(str(tmp_path), {"chips": {"U1": [rule | bad]}})
+
+
+@pytest.mark.parametrize("count,severity,listed", [(198, "error", 0), (199, "error", 1), (499, "warning", 1)])
+def test_a_list_that_kicad_cut_short_says_so(count, severity, listed):
+    found = list(checks.cut_short([{"type": "track_width", "severity": severity}] * count))
+    assert [f["severity"] for f in found] == [severity] * listed
+
+
+def test_release_finds_a_track_too_thin_for_its_current(board):
+    spec(str(board.dir), {"loads": {"J2.1": 1}})
+    layout = board.load()
+    for track in layout.GetTracks():
+        if track.GetNetname() == "VBUS" and track.Type() != pcbnew.PCB_VIA_T:
+            track.SetWidth(int(0.15 * MM))
+    board.save(layout)
+    found = checks.check(str(board.dir), only=["simulation"])
+    assert "track_overcurrent" in found["by_code"] and "track_overcurrent" not in checks.check(
+        str(board.dir), only=["layout"])["by_code"]
+
+
+def test_pads_come_from_the_board_before_the_library(board):
+    design = circuit.Circuit(board.netlist(), {})
+    name = design.parts["R1"]["footprint"]
+    lost = lambda drawn: [f["refs"] for f in circuit.inspect(design, board, drawn) if f["code"] == "pin_without_pad"]
+    assert ["R1"] not in lost({}) and ["R1"] in lost({("R1", name): {"1"}})
 
 
 def test_shared_pin_names_are_not_crossed():

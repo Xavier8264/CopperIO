@@ -42,7 +42,8 @@ wiring("Regulator input fed from its own output", ANY, "U1",
        {"VBUS": without(VBUS, "U1.VI"), "+3V3": [*V33, "U1.VI"]})
 wiring("Processor drawn on a footprint with too few pads", ANY, "U2",
        parts={"U2": {"footprint": "Package_DIP:DIP-28_W7.62mm"}})
-wiring("No surge protection on the USB connector", ANY, "J1 VBUS")
+wiring("No surge protection on the USB connector", "no_surge_protection", "J1 VBUS")
+faults.FAULTS[-1]["standing"] = True  # the clean board lacks it as well
 
 
 @copper("Hand-drawn footprint with pads 0.2 mm out of place", ANY, "U3")

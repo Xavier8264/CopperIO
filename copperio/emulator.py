@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-BOOTROM = "https://raw.githubusercontent.com/wokwi/rp2040js/f51207d8992266da29100434d5bd8d0aee61146d/demo/bootrom.ts"
+BOOTROM = "https://cdn.jsdelivr.net/gh/wokwi/rp2040js@f51207d8992266da29100434d5bd8d0aee61146d/demo/bootrom.ts"
 RENODE = {"stm32f1": "stm32f103", "stm32f4": "stm32f4"}
 CACHE = Path(os.environ.get("COPPERIO_CACHE", Path.home() / ".cache/copperio"))
 
@@ -137,14 +137,16 @@ def raspberry(hw, build, seconds, inputs, folder):
 def renode(hw, build, seconds, inputs, folder):
     root, leds = package("tool-renode"), [p for p in hw["pins"] if p["role"] == "led"]
     base = RENODE[hw["chip"]["mcu"][:7]]
+    program = root / ("bin/Renode.exe" if os.name == "nt" else "renode")
+    here, firmware = (str(p).replace(" ", "\\ ") for p in (folder, build / "firmware.elf"))
     wiring = [f'using "platforms/cpus/{base}.repl"', "", "dwt: Miscellaneous.DWT @ sysbus 0xE0001000", "    frequency: 16000000", ""]
     for p in leds:
         port, bit = f"gpioPort{p['port'][1]}", p["port"][2:]
         wiring += [f"{p['part']}: Miscellaneous.LED @ {port} {bit}", "", f"{port}:", f"    {bit} -> {p['part']}@0", ""]
     (folder / "board.repl").write_text("\n".join(wiring))
-    uarts = ("usart1", "usart2", "usart3")
-    script = ["mach create", f"machine LoadPlatformDescription @{folder}/board.repl", f"sysbus LoadELF @{build}/firmware.elf"]
-    script += [f"sysbus.{u} CreateFileBackend @{folder}/{u}.txt true" for u in uarts]
+    uarts = ("usart1", "usart2", "usart3", *(("uart4", "uart5") if base == "stm32f4" else ()))
+    script = ["mach create", f"machine LoadPlatformDescription @{here}/board.repl", f"sysbus LoadELF @{firmware}"]
+    script += [f"sysbus.{u} CreateFileBackend @{here}/{u}.txt true" for u in uarts]
     script += [f"logLevel -1 sysbus.gpioPort{p['port'][1]}.{p['part']}" for p in leds]
     events = sorted([(0, i["port"], i["idle"]) for i in inputs] + [e for i in inputs if i["from"] < i["to"] for e in (
         (i["from"], i["port"], not i["idle"]), (i["to"], i["port"], i["idle"]))])
@@ -156,9 +158,11 @@ def renode(hw, build, seconds, inputs, folder):
         if port:
             script.append(f"sysbus.gpioPort{port[1]} OnGPIO {port[2:]} {str(level).lower()}")
     (folder / "run.resc").write_text("\n".join([*script, "quit", ""]))
-    text, stopped = capture([root / "renode", "--disable-xwt", "-p", "-P", "0", "-e", f"include @{folder}/run.resc"],
+    text, stopped = capture([program, "--disable-xwt", "-p", "-P", "0", "-e", f"include @{here}/run.resc"],
                             20 + 8 * seconds, folder)
     serial = "".join((folder / f"{u}.txt").read_text(errors="replace") for u in uarts if (folder / f"{u}.txt").exists())
+    if "machine-0" not in text:
+        raise RuntimeError(f"Renode did not run the firmware: {text[-1500:]}")
     levels = [(None, part, on == "True") for part, on in re.findall(r"\.(\w+): LED state changed to (\w+)", text)]
     return serial, levels, ["The clock setup is skipped, as the emulator does not model it", *(
         ["It ran out of time; the emulated I2C stalls when nothing answers"] if stopped else [])]

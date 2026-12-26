@@ -16,6 +16,21 @@ runs:
   steps:
     - shell: bash
       run: |
+        newest=9
+        for project in $PROJECTS; do
+          [ -d "$project" ] || project=$(dirname "$project")
+          for saved in $(grep -rhoE --include='*.kicad_pcb' --include='*.kicad_sch' 'generator_version "[0-9]+' "$project" |
+                         grep -oE '[0-9]+$' | sort -u); do
+            [ "$saved" -le "$newest" ] || newest=$saved
+          done
+        done
+        echo "KICAD_MAJOR=$newest" >> "$GITHUB_ENV"
+        case $newest in
+          9) ;;
+          10) docker build -q -t copperio-check --build-arg KICAD=10.0 --build-arg EXTRAS= "$ACTION_PATH"; exit ;;
+          11) docker build -q -t copperio-check --build-arg KICAD=11.0.0-rc1 --build-arg EXTRAS= "$ACTION_PATH"; exit ;;
+          *) echo "::error::These boards were saved by KiCad $newest, which CopperIO does not support yet"; exit 1 ;;
+        esac
         if ! kicad-cli version 2>/dev/null | grep -q '^9\.'; then
           sudo add-apt-repository -y ppa:kicad/kicad-9.0-releases
           sudo apt-get install -y -q --no-install-recommends kicad kicad-symbols kicad-footprints
@@ -24,8 +39,14 @@ runs:
         "$RUNNER_TEMP/copperio/bin/pip" install -q "$ACTION_PATH"
       env:
         ACTION_PATH: ${{ github.action_path }}
+        PROJECTS: ${{ inputs.projects }}
     - shell: bash
-      run: '"$RUNNER_TEMP/copperio/bin/python" -m copperio.ci --fab "$FAB" --only "$ONLY" $PROJECTS'
+      run: |
+        if [ "$KICAD_MAJOR" = 9 ]; then
+          exec "$RUNNER_TEMP/copperio/bin/python" -m copperio.ci --fab "$FAB" --only "$ONLY" $PROJECTS
+        fi
+        docker run --rm -v "$PWD:/work" -v "$GITHUB_STEP_SUMMARY:/summary" -e GITHUB_STEP_SUMMARY=/summary \
+          --entrypoint python copperio-check -m copperio.ci --fab "$FAB" --only "$ONLY" $PROJECTS
       env:
         PROJECTS: ${{ inputs.projects }}
         FAB: ${{ inputs.fab }}

@@ -1,4 +1,5 @@
 """Layout mistakes that DRC cannot see, found on the placed and routed board."""
+import math
 import re
 
 from .kicad import MM, distance, fill_zones, finding, is_ground, origin, outline, pcbnew
@@ -104,6 +105,25 @@ def pair_reference(b):
                           fix="Keep a solid ground pour under the whole pair")
 
 
+def detours(b):
+    """Signals of a few pads whose tracks run far longer than the shortest tree between the pads."""
+    poured = {z.GetNetname() for z in b.board.Zones()}
+    spots = {}
+    for pad in b.board.GetPads():
+        spots.setdefault(pad.GetNetname(), []).append(pad.GetPosition())
+    for net in b.tracks.keys() - poured - {""}:
+        joined, waiting, least = spots.get(net, [])[:1], spots.get(net, [])[1:7], 0
+        while waiting:
+            gap, nearest = min(((distance(a, z), z) for a in joined for z in waiting), key=lambda pair: pair[0])
+            least += gap
+            joined.append(nearest)
+            waiting.remove(nearest)
+        length = sum(t.GetLength() for t in b.tracks[net]) / MM
+        if 2 <= len(spots.get(net, ())) <= 7 and length > 3 * least and length - least > 20:
+            yield finding("warning", "track_detour", f"{net} has {length:.0f} mm of track between pads {least:.0f} mm "
+                          "apart", nets=[net], fix="Route it again, more directly")
+
+
 def usb_at_edge(b):
     edge = outline(b.board)
     for ref, footprint in b.footprints.items():
@@ -116,6 +136,36 @@ def usb_at_edge(b):
         if inside > 1.5:
             yield finding("warning", "connector_inside", f"USB connector {ref} sits {inside:.1f} mm inside the board "
                           "edge, so a plug may not fit", [ref], at=b.at(footprint.GetPosition()))
+
+
+def facing_inwards(b):
+    """Side-entry connectors whose opening, at the bottom of KiCad's own drawings, looks across the board."""
+    board = b.board.GetBoardEdgesBoundingBox()
+    for ref, footprint in b.footprints.items():
+        if not re.search("(JST|USB).*Horizontal", footprint.GetFPIDAsString()) or footprint.IsFlipped():
+            continue
+        turn, box = footprint.GetOrientation().AsRadians(), footprint.GetBoundingBox(False)
+        x, y = round(math.sin(turn)), round(math.cos(turn))
+        sides = {(-1, 0): box.GetLeft() - board.GetLeft(), (1, 0): board.GetRight() - box.GetRight(),
+                 (0, -1): box.GetTop() - board.GetTop(), (0, 1): board.GetBottom() - box.GetBottom()}
+        if (x, y) in sides and sides[x, y] - sides[-x, -y] > 5 * MM:
+            yield finding("warning", "connector_inside", f"Connector {ref} opens towards the middle of the board",
+                          [ref], at=b.at(footprint.GetPosition()), fix="Turn it round")
+
+
+def under_crystals(b):
+    """Tracks of other nets below a crystal, on its own layer or the next one."""
+    stack = list(b.board.GetEnabledLayers().CuStack())
+    for ref, ends in b.design.crystals().items():
+        if ref not in b.footprints:
+            continue
+        near = stack[-2:] if b.footprints[ref].IsFlipped() else stack[:2]
+        box = b.footprints[ref].GetBoundingBox(False)
+        for net in b.tracks.keys() - {*ends}:
+            if not is_ground(net) and any(t.GetLayer() in near and t.Type() != pcbnew.PCB_VIA_T and box.Contains(
+                    t.GetStart() + (t.GetEnd() - t.GetStart()) / 2) for t in b.tracks[net]):
+                yield finding("warning", "track_under_crystal", f"{net} runs under crystal {ref}", [ref], [net],
+                              b.at(b.footprints[ref].GetPosition()), fix="Keep other signals away from the crystal")
 
 
 def fiducials(b):
@@ -143,7 +193,8 @@ def stale_pours(design, board, fresh):
                           layer=board.GetLayerName(zone.GetFirstLayer()), fix="Fill all zones and check again")
 
 
-RULES = [far_parts, thermal_vias, pair_skew, pair_reference, usb_at_edge, fiducials]
+RULES = [far_parts, thermal_vias, pair_skew, pair_reference, detours, usb_at_edge, facing_inwards,
+         under_crystals, fiducials]
 
 
 def inspect(design, board, fresh):
