@@ -268,3 +268,11 @@ def test_transistor_passes_on_the_current_it_takes(board, kind, gate, rail):
     op, = circuit.run("op")
     assert electrical.flow(op, "Q1", "OUT") == pytest.approx(-electrical.flow(op, "R1", "OUT"), rel=0.1)
     assert abs(electrical.flow(op, "R1", "OUT")) > 0.04
+
+
+@pytest.mark.parametrize("farads,found", [("100u", []), ("10000u", ["rail_never_settles"])])
+def test_slow_rail_gets_a_longer_look(board, farads, found):
+    parts = {"J1": J5V, "R1": part("100", "=+5V =VSLOW"), "C1": part(farads, "=VSLOW =GND")}
+    result = electrical.simulate_circuit(board(parts, rails={"VSLOW": [4.9, 5.1]}))
+    assert codes(result) == found
+    assert found or 20 < result["rails"]["VSLOW"]["settles_ms"] < 100
