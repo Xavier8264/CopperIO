@@ -364,6 +364,9 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     unknown = parts.keys() - netlist.keys()
     if unknown:
         raise ValueError(f"No such parts: {', '.join(sorted(unknown))}")
+    if added:
+        home.save(pcb)
+        pcb = home.load()  # KiCad 11 tells the track widths of saved nets only
     shapes = {f.GetReference(): f for f in pcb.GetFootprints()}
     state = lambda f: (f.GetPosition().x, f.GetPosition().y, f.GetOrientationDegrees(), f.IsFlipped())
     before = {r: state(f) for r, f in shapes.items() if r not in added}

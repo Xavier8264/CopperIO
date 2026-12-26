@@ -79,7 +79,7 @@ def _cost(i, pos, rot, sides, rects, pads, part_pads, part_starts, net_of, net_p
         a, b = near[k]
         pa, pb = int(pads[a, 0, 0]), int(pads[b, 0, 0])
         if pa == i or pb == i:
-            total += 4 * np.hypot(pos[pa, 0] + pads[a, 1 + rot[pa], 0] - pos[pb, 0] - pads[b, 1 + rot[pb], 0],
+            total += 8 * np.hypot(pos[pa, 0] + pads[a, 1 + rot[pa], 0] - pos[pb, 0] - pads[b, 1 + rot[pb], 0],
                                   pos[pa, 1] + pads[a, 1 + rot[pa], 1] - pos[pb, 1] - pads[b, 1 + rot[pb], 1])
     mine = rects[i, rot[i]]
     ax0, ay0, ax1, ay1 = mine[0] + pos[i, 0], mine[1] + pos[i, 1], mine[2] + pos[i, 0], mine[3] + pos[i, 1]

@@ -98,7 +98,8 @@ def test_improving_moves_only_small_loose_parts_and_never_makes_it_worse(sensor,
 def test_improving_leaves_an_approved_placement_alone(sensor, tmp_path):
     home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
     spec(str(home.pro), {"brief": "sensor"})
-    record(str(home.pro), {"approved": {"placement": {"contents": steps.contents(home, "placement"), "by": "the user"}}})
+    seen = {"contents": steps.contents(home, "placement"), "by": "the user"}
+    record(str(home.pro), {"approved": {"placement": seen}})
     assert improve(str(home.pro), minutes=0.4)["moved"] == {} and steps.standing(home, "placement") == "approved"
 
 
