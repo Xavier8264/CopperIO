@@ -6,7 +6,7 @@ import pytest
 
 from copperio import checks, steps
 from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
-from copperio.layout import place
+from copperio.layout import lift_copper, place
 from copperio.pairs import offset
 from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
@@ -70,6 +70,17 @@ def test_moving_a_part_lifts_only_its_copper(sensor, tmp_path):
     after = [t.GetNetname() for t in Project(copy).load().GetTracks()]
     assert before["LED_A"] and "LED_A" not in after and after.count("CC1") == before["CC1"]
     assert route(str(copy), seconds=60)["open"] == {}
+
+
+def test_new_part_lifts_the_copper_it_lands_on(sensor):
+    board = Project(sensor[0]).load()
+    under = next(t for t in board.GetTracks() if t.GetNetname() == "CC1" and t.GetLayer() == pcbnew.F_Cu)
+    part = board.FindFootprintByReference("D1")
+    part.Move(under.GetStart() - next(iter(part.Pads())).GetPosition())
+    before = [t.GetNetname() for t in board.GetTracks()]
+    lift_copper(board, set(), ["D1"])
+    after = [t.GetNetname() for t in board.GetTracks()]
+    assert after.count("CC1") < before.count("CC1") and after.count("+3V3") > 0
 
 
 def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
