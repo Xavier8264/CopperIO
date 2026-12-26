@@ -112,13 +112,15 @@ def simulate_heat(project: str, load: str = "typical", max_c: float = 85, pictur
     """How warm the board and each part get, from the power the circuit bench finds and the current in the copper.
     The board lies flat and sheds heat from both faces by convection and radiation; nothing leaves through a part's top,
     so real parts run a little cooler. board_c is the board under a part. junction_c needs parts.REF.theta_jb, the
-    datasheet's junction-to-board resistance in C/W. The spec's air sets the surroundings: {"c": 25, "flow_m_s": 0,
+    datasheet's junction-to-board resistance in C/W. parts.REF.watts is the heat a part keeps when the rest leaves the board,
+    as with a motor driver (its losses) or a connector (0). The spec's air sets the surroundings: {"c": 25, "flow_m_s": 0,
     "case_mm": [w, d, h]} where case_mm is a closed case. max_c is the warmest the board may get and parts.REF.max_c a
     junction, 125 unless stated. The map is saved to output/heat.png, hottest layer at each point; picture_only returns
     it. missing, load and changes work as in simulate_circuit."""
     circuit, op, board, layers, nets = routed(project, load, changes)
     supplies, spots = {ref for ref, _ in circuit.sources}, contacts(board, layers)
-    watts = {ref: float(w[-1]) for ref, w in op.watts.items() if ref in spots and ref not in supplies and w[-1] > 1e-6}
+    watts = {ref: float(w[-1]) if (kept := circuit.stat(ref, "watts")) is None else kept for ref, w in op.watts.items()
+             if ref in spots and ref not in supplies and w[-1] > 1e-6}
     warm = [np.vstack([spots[ref][:3], spots[ref][3] * heat]) for ref, heat in watts.items()]
     sources = np.concatenate([np.zeros((4, 0)), *warm, *(net.heat() for net in nets.values())], 1)
     surroundings = circuit.spec.get("air", {})
