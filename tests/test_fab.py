@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from copperio import fab
-from copperio.kicad import Project, fill_zones, outline, pcbnew, run
+from copperio.kicad import FABS, Project, fill_zones, outline, pcbnew, run
 from copperio.parts import footprint
 
 UNSIGNED = "the board is not signed off; approve the release step"
@@ -84,6 +84,12 @@ def errors(pcb, report):
     run("pcb", "drc", "--severity-error", "--format", "json", "-o", report, pcb)
     found = json.loads(report.read_text())
     return [v["type"] for v in found["violations"]] + found["unconnected_items"]
+
+
+@pytest.mark.parametrize("hole,problems", [(0.2, 0), (0.1, 1)])
+def test_only_holes_the_factory_cannot_drill_are_reported(hole, problems):
+    facts = {"smallest_track_mm": 0.2, "smallest_hole_mm": hole, "layers": 4}
+    assert len(fab.beyond(FABS["jlcpcb"], facts)) == problems
 
 
 def test_factory_zip_is_complete(project):
