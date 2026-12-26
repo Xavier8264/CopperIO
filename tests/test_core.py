@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 
 from copperio import checks, steps
-from copperio.kicad import Project, pcbnew, run
-from copperio.layout import place
+from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
+from copperio.layout import lift_copper, place
 from copperio.pairs import offset
-from copperio.router import route
+from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
 from copperio.server import run_tool
 from copperio.silkscreen import silkscreen
@@ -43,7 +43,7 @@ def test_design_passes_kicads_own_checks(sensor):
     report = kicad_drc(Project(project))
     assert drawn["open_pins"] == [] and placed["overlaps"] == [] and routed["open"] == {}
     assert report["unconnected_items"] == [] and report["schematic_parity"] == []
-    assert [v for v in report["violations"] if v["severity"] == "error"] == []
+    assert [v for v in report["violations"] if v["severity"] == "error" or v["type"] == "via_dangling"] == []
 
 
 def test_parts_sit_by_the_pin_they_serve(sensor):
@@ -70,6 +70,30 @@ def test_moving_a_part_lifts_only_its_copper(sensor, tmp_path):
     after = [t.GetNetname() for t in Project(copy).load().GetTracks()]
     assert before["LED_A"] and "LED_A" not in after and after.count("CC1") == before["CC1"]
     assert route(str(copy), seconds=60)["open"] == {}
+
+
+def test_new_part_lifts_the_copper_it_lands_on(sensor):
+    board = Project(sensor[0]).load()
+    under = next(t for t in board.GetTracks() if t.GetNetname() == "CC1" and t.GetLayer() == pcbnew.F_Cu)
+    part = board.FindFootprintByReference("D1")
+    part.Move(under.GetStart() - next(iter(part.Pads())).GetPosition())
+    before = [t.GetNetname() for t in board.GetTracks()]
+    lift_copper(board, set(), {"D1"})
+    after = [t.GetNetname() for t in board.GetTracks()]
+    assert after.count("CC1") < before.count("CC1") and after.count("+3V3") > 0
+
+
+def test_rewired_pad_lifts_its_old_track(sensor):
+    board = Project(sensor[0]).load()
+    part = board.FindFootprintByReference("D1")
+    pad = next(p for p in part.Pads() if p.GetNetname() == "LED_A")
+    count = lambda: [t.GetNetname() for t in board.GetTracks()].count("LED_A")
+    before = count()
+    lift_copper(board, set(), {"D1"})
+    assert count() == before
+    pad.SetNet(board.FindNet("CC1"))
+    lift_copper(board, set(), {"D1"})
+    assert count() < before
 
 
 def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
@@ -153,3 +177,38 @@ def test_pair_offset_keeps_its_distance_round_a_corner():
     left, right = offset(line, 1), offset(line, -1)
     assert left[0].tolist() == [0, 1] and right[0].tolist() == [0, -1]
     assert abs(left[1][0] - 10 + 0.4142) < 1e-3
+
+
+def test_pour_can_fill_part_of_a_layer(sensor, tmp_path):
+    home = Project(sensor[0])
+    copy = tmp_path / "sensor.kicad_pro"
+    for path in (home.pro, home.pcb, home.sch):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    corner = [[25, 10], [40, 10], [40, 28], [25, 28]]
+    place(str(copy), pours={"GND": ["F.Cu", "B.Cu"], "+3V3": {"B.Cu": corner}})
+    board = Project(copy).load()
+    area = {z.GetNetname(): z.GetFilledPolysList(pcbnew.B_Cu) for z in board.Zones() if z.IsOnLayer(pcbnew.B_Cu)}
+    left, top = origin(board)
+    boxes = {net: fill.BBox() for net, fill in area.items()}
+    assert boxes["+3V3"].GetLeft() >= left + 25 * MM and boxes["+3V3"].GetBottom() <= top + 28 * MM
+    assert boxes["GND"].GetWidth() > 40 * MM and not area["GND"].Collide(point(board, 32, 20), 0)
+
+
+def test_no_cooling_vias_where_a_footprint_has_its_own(sensor):
+    board, counts = Project(sensor[0]).load(), []
+    for holes in (0, 1):
+        shape = pcbnew.FOOTPRINT(board)
+        for drill in [0] + [0.3] * holes:
+            pad = pcbnew.PAD(shape)
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH if drill else pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.PAD.PTHMask() if drill else pcbnew.PAD.SMDMask())
+            pad.SetSize(pcbnew.VECTOR2I_MM(*[0.5 if drill else 3] * 2))
+            pad.SetDrillSize(pcbnew.VECTOR2I_MM(drill, drill))
+            pad.SetNet(board.FindNet("GND"))
+            shape.Add(pad)
+        shape.SetPosition(point(board, 100 + 50 * holes, 100))
+        board.Add(shape)
+        before = len(board.GetTracks())
+        thermal_vias(Router(board, FABS["jlcpcb"], 1.0), {board.FindNet("GND").GetNetCode()})
+        counts.append(len(board.GetTracks()) - before)
+    assert counts[0] and not counts[1]

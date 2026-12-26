@@ -216,9 +216,9 @@ def unfinished(home, board, report):
 
 def beyond(limits, facts):
     """What this factory cannot make as the board stands."""
-    checks = (("smallest_track_mm", "track"), ("smallest_hole_mm", "drill"))
-    problems = [f"{name.replace('_', ' ')} is {facts[name]}, the limit is {limits[key]}"
-                for name, key in checks if facts[name] and facts[name] < limits[key]]
+    checks = (("smallest_track_mm", limits["track"]), ("smallest_hole_mm", limits["limits"]["via_drill"]))
+    problems = [f"{name.replace('_', ' ')} is {facts[name]}, the limit is {least}"
+                for name, least in checks if facts[name] and facts[name] < least]
     if facts["layers"] > limits["layers"]:
         problems.append(f"{facts['layers']} layers, the limit is {limits['layers']}")
     return problems

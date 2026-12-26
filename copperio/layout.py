@@ -127,13 +127,15 @@ def new_zone(board, corners):
 def draw_pours(board, pours):
     for zone in [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetZoneName() == OWN]:
         board.Delete(zone)
-    corners = [pcbnew.VECTOR2I(*p) for p in polygons(outline(board))[0]]
+    whole = [pcbnew.VECTOR2I(*p) for p in polygons(outline(board))[0]]
     for net, layers in pours.items():
         if net not in {str(n) for n in board.GetNetsByName()}:
             raise ValueError(f"No net {net} to pour")
         for name in layers:
             layer = board.GetLayerID(name)
-            zone = new_zone(board, corners)
+            area = layers[name] if isinstance(layers, dict) else None
+            zone = new_zone(board, [point(board, *p) for p in area] if area else whole)
+            zone.SetAssignedPriority(1 if area else 0)
             zone.SetLayer(layer)
             zone.SetNet(board.FindNet(net))
             zone.SetLocalClearance(int(0.2 * MM))
@@ -159,7 +161,7 @@ def default_pours(board, parts):
 
 
 def sync(home, board):
-    """Bring the board's parts and nets in line with the schematic. Returns references added."""
+    """Bring the board's parts and nets in line with the schematic. Returns the netlist, references added, and those with a pad on a new net."""
     parts = home.netlist()
     present = {f.GetReference(): f for f in board.GetFootprints()}
     for ref, shape in present.items():
@@ -170,7 +172,7 @@ def sync(home, board):
     for name in names:
         if name not in known:
             board.Add(pcbnew.NETINFO_ITEM(board, name))
-    added = []
+    added, rewired = [], set()
     for ref, part in parts.items():
         if not part["footprint"]:
             raise ValueError(f"{ref} has no footprint")
@@ -199,11 +201,13 @@ def sync(home, board):
         for pad in shape.Pads():
             pin = part["pins"].get(pad.GetNumber())
             if pin:
+                if pad.GetNetname() != pin["net"]:
+                    rewired.add(ref)
                 pad.SetNet(board.FindNet(pin["net"]))
                 pad.SetPinFunction(pin["name"])
                 pad.SetPinType(pin["type"])
     library_table(home, "footprints", {p["footprint"] for p in parts.values()})
-    return parts, added
+    return parts, added, rewired
 
 
 def set_side(shape, back):
@@ -328,8 +332,9 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     parts: {"J1": {"edge": "left", "rotation"?}, "U1": {"at": [x, y], "rotation", "side": "back", "lock": true}}.
     An edge part slides along its edge with its opening outwards. New parts are placed by themselves and parts
     already there stay, unless rearrange is true, which moves every unlocked part. widths: {"VBUS": 0.5} sets
-    required track widths. pours: {"GND": ["F.Cu", "B.Cu"]}; ground is poured by default. Copper reaching a moved
-    part is taken up, so route again afterwards."""
+    required track widths. pours: {"GND": ["F.Cu", "B.Cu"], "+5V": {"In2.Cu": [[x, y], ...]}} fills whole layers or
+    areas, which win where they meet; ground is poured by default. Copper reaching a moved part is taken up, so route
+    again afterwards."""
     home, parts = Project(project), parts or {}
     project_file(home, widths or {})
     new = not home.pcb.exists()
@@ -342,7 +347,7 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     if "thickness" in spec:
         pcb.GetDesignSettings().SetBoardThickness(int(spec["thickness"] * MM))
     draw_outline(pcb, spec)
-    netlist, added = sync(home, pcb)
+    netlist, added, rewired = sync(home, pcb)
     unknown = parts.keys() - netlist.keys()
     if unknown:
         raise ValueError(f"No such parts: {', '.join(sorted(unknown))}")
@@ -372,7 +377,7 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     if freedom:
         arrange(pcb, netlist, freedom, spacing, effort)
     moved = {r for r, was in before.items() if r in shapes and state(shapes[r]) != was}
-    lift_copper(pcb, moved)
+    lift_copper(pcb, moved, rewired)
     if pours is not None or new:
         draw_pours(pcb, default_pours(pcb, netlist) if pours is None else pours)
     pcb.BuildConnectivity()
@@ -395,14 +400,17 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
             "overlaps": overlaps(pcb), "near": near, "open_connections": pcb.GetConnectivity().GetUnconnectedCount(False)}
 
 
-def lift_copper(board, moved):
-    """Take up unlocked copper of nets on moved parts, and any other copper their pads now touch."""
-    pads = [p for f in board.GetFootprints() if f.GetReference() in moved for p in f.Pads()]
-    nets = {p.GetNetname() for p in pads if not is_ground(p.GetNetname())}
+def lift_copper(board, moved, rewired):
+    """Take up unlocked copper of nets on moved parts, any other copper their pads touch, and other nets' copper on the
+    pads of new or rewired parts."""
+    shapes = {f.GetReference(): f for f in board.GetFootprints()}
+    pads = [(p, ref in moved) for ref in {*moved, *rewired} for p in shapes[ref].Pads()]
+    nets = {p.GetNetname() for ref in moved for p in shapes[ref].Pads() if not is_ground(p.GetNetname())}
     for track in list(board.GetTracks()):
         layers = [pcbnew.F_Cu, pcbnew.B_Cu] if track.Type() == pcbnew.PCB_VIA_T else [track.GetLayer()]
-        hit = any(p.IsOnLayer(layer) and p.GetEffectiveShape(layer).Collide(track.GetEffectiveShape(layer), 200000)
-                  for p in pads for layer in layers)
+        hit = any((whole or p.GetNetCode() != track.GetNetCode()) and p.IsOnLayer(layer)
+                  and p.GetEffectiveShape(layer).Collide(track.GetEffectiveShape(layer), 200000)
+                  for p, whole in pads for layer in layers)
         if not track.IsLocked() and (hit or track.GetNetname() in nets):
             board.Delete(track)
 

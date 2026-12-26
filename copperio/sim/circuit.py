@@ -65,7 +65,7 @@ class Circuit:
             raise ValueError("No ground net (GND, VSS or 0V) in the circuit")
         self.ground = max(grounds, key=lambda n: len(self.nets[n]))
         self.nodes = {net: f"n{i}" for i, net in enumerate(self.nets)} | {self.ground: "0"}
-        self.lines = ["Vss ss 0 dc 1 " + RAMP.format(1), ".options savecurrents rshunt=1e10 itl1=500"]
+        self.lines = ["Vss ss 0 dc 1 " + RAMP.format(1), ".options savecurrents rshunt=1e10 itl1=500 method=gear"]
         self.flows, self.asks, self.assumed, self.sources, self.regulators = [], {}, {}, {}, []
         self.driven, self.done, self.leds, self.floating_enables = {self.ground}, set(), [], []
         named = {*self.spec.get("regulators", {}), *self.spec.get("values", {}), *self.spec.get("closed", [])}
@@ -403,8 +403,9 @@ class Circuit:
             self.lines.append(f".model {model} {kind}(vto={sign * threshold} kp={1 / (ohms * (gate - threshold)):.5g})")
             name = f"M{len(self.lines)}"
             pins = " ".join(self.nodes[net] for net in (a, control, c, c))
-            self.lines.append(f"{name} {pins} {model} w=1 l=1")
-            self.flow(ref, a, c, f"i(@{name}[id])")
+            self.lines.append(f"{name} {pins} {model} w=1 l=1 off")
+            into, out = (a, c) if kind == "nmos" else (c, a)  # ngspice gives a conducting PMOS a positive drain current
+            self.flow(ref, into, out, f"i(@{name}[id])")
         self.driven |= {a, c}
 
     def amplifiers(self, ref, part):

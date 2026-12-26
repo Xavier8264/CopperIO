@@ -100,4 +100,5 @@ def test_whole_board(tmp_path):
     part, = result["parts"]
     assert part["junction_c"] == pytest.approx(part["board_c"] + 40, abs=1)
     assert {f["code"] for f in result["findings"]} == {"part_too_hot"} | ({"board_too_hot"} if part["board_c"] > 85 else set())
+    assert heat.simulate_heat(path, changes={"parts": {"U2": {"watts": 0.5}}})["watts"] == pytest.approx(0.5, rel=0.05)
     assert heat.simulate_heat(path, picture_only=True).read_bytes()[:4] == b"\x89PNG"
