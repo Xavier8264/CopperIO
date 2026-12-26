@@ -72,7 +72,7 @@ class Circuit:
         if named - self.parts.keys():
             raise ValueError(f"Not in the circuit: {', '.join(sorted(named - self.parts.keys()))}")
         self.stated = {kind: {self.locate(key): v for key, v in self.spec.get(kind, {}).items()}
-                       for kind in ("sources", "loads", "pins")}
+                       for kind in ("sources", "pins")}
         for ref, part in self.parts.items():
             stated = self.spec.get("regulators", {}).get(ref, {})
             for output in stated if isinstance(stated, list) else [stated]:
@@ -471,11 +471,13 @@ class Circuit:
         return sorted(nets, key=lambda n: -(rail_volts(n) or 0))
 
     def loads(self):
-        for (ref, net), amps in self.stated["loads"].items():
+        told = set()
+        for key, amps in self.spec.get("loads", {}).items():
+            ref, net = self.locate(key)
+            told.add(ref)
             if isinstance(amps, dict):
                 amps = amps.get("full", amps["typical"]) if self.full else amps["typical"]
             self.add(ref, "B", net, self.ground_of(ref), f"I={amps}*tanh(v({self.nodes[net]})/0.3)", weak=True)
-        told = {ref for ref, _ in self.stated["loads"]}
         for ref, part in self.parts.items():
             if re.match(r"(U|IC|D|LED)\d", ref) and ref not in told and ref not in self.done:
                 for net in self.power_nets(part)[:1]:

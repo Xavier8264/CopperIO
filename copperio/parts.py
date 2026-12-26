@@ -12,6 +12,7 @@ from .evidence import squeeze, words
 from .kicad import MM, Project, Quoted, child, children, dump, parse, pcbnew, share
 
 CATALOG = "https://jlcsearch.tscircuit.com/api/search"
+LIBRARY = "https://easyeda.com/api/products/{}/components?version=6.4.19.5"
 SMD = {"R": "Resistor_SMD:R", "C": "Capacitor_SMD:C", "L": "Inductor_SMD:L", "LED": "LED_SMD:LED"}
 
 
@@ -33,6 +34,22 @@ def jlc(query, limit):
     return [{"supplier": "LCSC", "sku": f"C{p['lcsc']}", "mpn": p["mfr"], "package": p["package"],
              "stock": p["stock"], "price": p["price"], "basic": p["is_basic"],
              "description": p["description"]} for p in found]
+
+
+def library_pads(code):
+    """Pads of an LCSC part as JLCPCB's own library draws it: (names, position in mm from its origin, y up).
+    Empty when the library has no drawing or cannot be reached."""
+    try:
+        found = fetch(LIBRARY.format(code)).get("result")
+    except OSError:
+        return []
+    if not found:
+        return []
+    drawn = found["packageDetail"]["dataStr"]
+    corner = complex(float(drawn["head"]["x"]), float(drawn["head"]["y"]))
+    pads = [shape.split("~") for shape in drawn["shape"] if shape.startswith("PAD~")]
+    return [(re.findall(r"[A-Z]\d+", pad[8]) or [pad[8]],
+             ((complex(float(pad[2]), float(pad[3])) - corner) * 0.254).conjugate()) for pad in pads]
 
 
 def mouser(query, limit):

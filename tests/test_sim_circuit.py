@@ -90,6 +90,13 @@ def test_ldo_board_is_clean_and_asks(board):
     assert regulator["makes"]["+3V3"][0]["part"] == "U2"
 
 
+def test_loads_on_two_pins_of_one_rail_add_up(board):
+    parts = {"J1": J5V, "U1": ldo(), "U2": part("MCU", "VDD:power_in=+3V3 VDDA:power_in=+3V3 GND:power_in=GND")}
+    path = board(parts, sources={"J1.1": 5}, loads={"U2.VDD": 0.02, "U2.VDDA": 0.01})
+    regulator, = electrical.simulate_power(path)["sources"]["J1 +5V"]["feeds"]
+    assert regulator["makes"]["+3V3"][0]["amps"] == pytest.approx(0.03, rel=0.01)
+
+
 def test_sagging_ldo_and_its_fix(board):
     parts = {"J1": part("Conn", "=VBATT =GND"), "U1": ldo("VBATT"), "U2": load()}
     path = board(parts, sources={"J1.1": 3.7}, loads={"U2.VDD": 0.3})
