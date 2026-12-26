@@ -375,7 +375,8 @@ def logic_levels(c):
                               fix="Shift the level, or confirm the pin tolerates it")
 
 
-def missing_pads(c, home):
+def missing_pads(c, home, drawn):
+    """Pads come from the board's own footprints, given as {(ref, name): numbers}, or else from the library."""
     shapes = {}
     for ref, part in c.parts.items():
         name = part["footprint"]
@@ -383,7 +384,8 @@ def missing_pads(c, home):
             library, item = split_name(name, home.pro, "footprints")
             drawing = library / f"{item}.kicad_mod"
             shapes[name] = drawing.is_file() and {*re.findall(r'\(pad "([^"]*)"', drawing.read_text(encoding="utf-8"))}
-        lost = {n: p["net"] for n, p in part["pins"].items() if shapes[name] and n not in shapes[name]
+        pads = drawn.get((ref, name)) or shapes[name]
+        lost = {n: p["net"] for n, p in part["pins"].items() if pads and n not in pads
                 and not p["net"].startswith("unconnected-")}
         if lost:
             yield finding("error", "pin_without_pad", f"{ref} is on {name}, which has no pad for pin "
@@ -426,12 +428,13 @@ RULES = [supply_capacitors, shared_capacitors, regulator_output, grounded_refere
          diodes, capacitor_stress, logic_levels, chip_rules, *signals.RULES]
 
 
-def inspect(design, home=None):
+def inspect(design, home=None, drawn=None):
     if not design.parts:
         return [finding("warning", "not_run", "The circuit checks did not run: the design has no parts")]
     if home:
         design.functions = signals.pin_functions(home)
-    return [found for rule in RULES for found in rule(design)] + list(missing_pads(design, home) if home else ())
+    unsoldered = missing_pads(design, home, drawn or {}) if home else ()
+    return [*(found for rule in RULES for found in rule(design)), *unsoldered]
 
 
 def unverified(c, spec):

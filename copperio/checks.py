@@ -234,10 +234,13 @@ def examine(home, fab, only, unsure):
     limits = FABS[fab]["limits"]
     design = circuit.Circuit(home.netlist(), home.spec)
     unsure += circuit.unverified(design, home.spec)
-    jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design, home),
+    drawn = {}
+    jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design, home, drawn),
             "parts": lambda: list(supply_chain(home))}
     if home.pcb.exists():
         board = home.load()
+        drawn |= {(f.GetReference(), f.GetFPIDAsString()): {p.GetNumber() for p in f.Pads()}
+                  for f in board.GetFootprints()}
         corner, layers, weight = origin(board), board.GetCopperLayerCount(), copper_weight(home)
         high = {net: volts for net in design.nets if (volts := abs(design.volts(net) or 0)) > 30}
         jobs |= {"drc": lambda: drc(home, corner), "layout": lambda: boardrules.inspect(design, board, home.load()),

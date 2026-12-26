@@ -124,6 +124,13 @@ def test_release_finds_a_track_too_thin_for_its_current(board):
         str(board.dir), only=["layout"])["by_code"]
 
 
+def test_pads_come_from_the_board_before_the_library(board):
+    design = circuit.Circuit(board.netlist(), {})
+    name = design.parts["R1"]["footprint"]
+    lost = lambda drawn: [f["refs"] for f in circuit.inspect(design, board, drawn) if f["code"] == "pin_without_pad"]
+    assert ["R1"] not in lost({}) and ["R1"] in lost({("R1", name): {"1"}})
+
+
 def test_shared_pin_names_are_not_crossed():
     chip = part("X", **{"PB12/I2SCK1": ("SDA", "bidirectional")})
     assert "crossed_pair" not in codes({"U1": chip})
