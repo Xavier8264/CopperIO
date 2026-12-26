@@ -127,13 +127,15 @@ def new_zone(board, corners):
 def draw_pours(board, pours):
     for zone in [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetZoneName() == OWN]:
         board.Delete(zone)
-    corners = [pcbnew.VECTOR2I(*p) for p in polygons(outline(board))[0]]
+    whole = [pcbnew.VECTOR2I(*p) for p in polygons(outline(board))[0]]
     for net, layers in pours.items():
         if net not in {str(n) for n in board.GetNetsByName()}:
             raise ValueError(f"No net {net} to pour")
         for name in layers:
             layer = board.GetLayerID(name)
-            zone = new_zone(board, corners)
+            area = layers[name] if isinstance(layers, dict) else None
+            zone = new_zone(board, [point(board, *p) for p in area] if area else whole)
+            zone.SetAssignedPriority(1 if area else 0)
             zone.SetLayer(layer)
             zone.SetNet(board.FindNet(net))
             zone.SetLocalClearance(int(0.2 * MM))
@@ -328,8 +330,9 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     parts: {"J1": {"edge": "left", "rotation"?}, "U1": {"at": [x, y], "rotation", "side": "back", "lock": true}}.
     An edge part slides along its edge with its opening outwards. New parts are placed by themselves and parts
     already there stay, unless rearrange is true, which moves every unlocked part. widths: {"VBUS": 0.5} sets
-    required track widths. pours: {"GND": ["F.Cu", "B.Cu"]}; ground is poured by default. Copper reaching a moved
-    part is taken up, so route again afterwards."""
+    required track widths. pours: {"GND": ["F.Cu", "B.Cu"], "+5V": {"In2.Cu": [[x, y], ...]}} fills whole layers or
+    areas, which win where they meet; ground is poured by default. Copper reaching a moved part is taken up, so route
+    again afterwards."""
     home, parts = Project(project), parts or {}
     project_file(home, widths or {})
     new = not home.pcb.exists()

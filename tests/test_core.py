@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from copperio import checks, steps
-from copperio.kicad import Project, pcbnew, run
+from copperio.kicad import MM, Project, origin, pcbnew, point, run
 from copperio.layout import place
 from copperio.pairs import offset
 from copperio.router import route
@@ -153,3 +153,18 @@ def test_pair_offset_keeps_its_distance_round_a_corner():
     left, right = offset(line, 1), offset(line, -1)
     assert left[0].tolist() == [0, 1] and right[0].tolist() == [0, -1]
     assert abs(left[1][0] - 10 + 0.4142) < 1e-3
+
+
+def test_pour_can_fill_part_of_a_layer(sensor, tmp_path):
+    home = Project(sensor[0])
+    copy = tmp_path / "sensor.kicad_pro"
+    for path in (home.pro, home.pcb, home.sch):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    corner = [[25, 10], [40, 10], [40, 28], [25, 28]]
+    place(str(copy), pours={"GND": ["F.Cu", "B.Cu"], "+3V3": {"B.Cu": corner}})
+    board = Project(copy).load()
+    area = {z.GetNetname(): z.GetFilledPolysList(pcbnew.B_Cu) for z in board.Zones() if z.IsOnLayer(pcbnew.B_Cu)}
+    left, top = origin(board)
+    boxes = {net: fill.BBox() for net, fill in area.items()}
+    assert boxes["+3V3"].GetLeft() >= left + 25 * MM and boxes["+3V3"].GetBottom() <= top + 28 * MM
+    assert boxes["GND"].GetWidth() > 40 * MM and not area["GND"].Collide(point(board, 32, 20), 0)
