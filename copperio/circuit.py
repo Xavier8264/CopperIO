@@ -3,9 +3,10 @@ import json
 import re
 from pathlib import Path
 
+from . import signals
 from .evidence import proven
-from .kicad import child, children, finding, is_ground, nets_of, number, parse, pins_named
-from .parts import footprint
+from .kicad import finding, is_ground, nets_of, number, pins_named
+from .parts import split_name
 
 CHIPS = json.loads((Path(__file__).parent / "chips.json").read_text(encoding="utf-8"))
 VOLTAGE = re.compile(r"(?:VCC|VDD|V)?_?\+?(\d+)(?:V(\d+)|\.(\d+)V?|V)(?:A|D|_?(?:AON|SYS|IN|OUT|USB|BUS|REG|MCU|IO))?")
@@ -16,7 +17,6 @@ OUTPUTS = {"output", "bidirectional", "tri_state"}
 ANALOG = re.compile("AVCC|AVDD|VDDA|VCCA")
 NEEDS = {"ground": None, "driven": None, "open": None, "pullup": None, "pulldown": None, "capacitor": "least",
          "resistor": "ohms", "volts": "range"}
-PROTECTION = re.compile(r"TVS|ESD|USBLC|SM[ABF]J?\d|SRV05|TPD\d|PRTR|RCLAMP|SP05|ZENER|VARISTOR", re.I)
 
 
 class Circuit:
@@ -24,7 +24,7 @@ class Circuit:
         self.parts = {ref: part for ref, part in parts.items() if not part["dnp"]}
         self.nets = nets_of(self.parts)
         self.told = {ref: rules for ref, rules in spec.get("chips", {}).items() if ref in self.parts}
-        self.known = {}
+        self.functions, self.known = {}, {}
         for pin, volts in spec.get("sources", {}).items():
             self.name_voltage(*pin.split(".", 1), volts.get("volts") if isinstance(volts, dict) else volts)
         for ref, outputs in spec.get("regulators", {}).items():
@@ -203,9 +203,9 @@ def regulator_output(c):
         pins = c.parts[ref]["pins"].values()
         if not any(re.fullmatch("VIN?|IN", p["name"].upper()) for p in pins):
             continue
-        for net in {p["net"] for p in pins if p["type"] == "power_out"}:
+        for net in {p["net"] for p in pins if re.fullmatch("V?OUT|VO", p["name"].upper())}:
             sizes = [number(c.parts[r]["value"]) for r in c.capacitors(net)]
-            if sizes and None not in sizes and sum(sizes) < 4.7e-7 and not c.on(net, "L"):
+            if sizes and None not in sizes and sum(sizes) < 4.7e-7:
                 yield finding("warning", "regulator_output", f"{ref} has only {sum(sizes) * 1e6:.2g} uF on its output "
                               f"{net}, so it may oscillate", [ref], [net], fix="Fit the output capacitor its datasheet "
                               "asks for, often 1 to 22 uF")
@@ -224,7 +224,11 @@ def transistor_gates(c):
         pins = c.parts[ref]["pins"].values()
         source = {p["net"] for p in pins if p["name"].startswith("S")}
         drain = {p["net"] for p in pins if p["name"].startswith("D")}
-        if any(map(is_ground, drain)) and not any(map(is_ground, source)):
+        about = f"{c.chip(ref)} {c.parts[ref]['fields'].get('Description', '')}"
+        if any(map(is_ground, source)) and re.search("PMOS|P-?MOS|P-?CHANNEL", about, re.I):
+            yield finding("warning", "transistor_backwards", f"{ref} is a P-channel transistor with its source on "
+                          "ground, so it cannot switch", [ref], source, fix="Use an N-channel transistor here")
+        elif any(map(is_ground, drain)) and not any(map(is_ground, source)):
             yield finding("warning", "transistor_backwards", f"{ref} has its drain on ground, so an N-channel part "
                           "conducts through its body diode at all times", [ref], source)
         for gate in {p["net"] for p in pins if re.fullmatch(r"G\d?", p["name"])}:
@@ -274,16 +278,6 @@ def usb_c(c):
                               "gives no power", [ref], [net], fix="Add 5.1k from the pin to ground")
 
 
-def usb_surges(c):
-    for ref, part in c.parts.items():
-        nets = {p["net"] for p in part["pins"].values() if re.match(r"VBUS|D[+-PNM]", p["name"].upper())}
-        if c.kind(ref) == "J" and "USB" in (part["symbol"] + part["footprint"]).upper() and nets and not any(
-                PROTECTION.search(" ".join((c.parts[r]["symbol"], c.parts[r]["value"], c.parts[r]["footprint"])))
-                for net in nets for r, _ in c.nets.get(net, ())):
-            yield finding("warning", "no_surge_protection", f"USB connector {ref} has no surge protection", [ref],
-                          sorted(nets), fix="Add a TVS diode or a USB ESD array beside the connector")
-
-
 def crystals(c):
     for ref, ends in c.crystals().items():
         bare = [net for net in ends if not c.capacitors(net)]
@@ -326,7 +320,7 @@ def diodes(c):
         elif not led and c.is_supply(anode) and any(sinks(c, q, cathode) for q in c.on(cathode, "Q")):
             yield finding("error", "diode_short", f"{ref} shorts {anode} to ground when "
                           f"{', '.join(c.on(cathode, 'Q'))} turns on; it is probably reversed", [ref], ends)
-        elif led and is_ground(anode) and (c.is_supply(cathode) or c.pulled(cathode)):
+        elif led and (is_ground(anode) or c.on(anode, "U")) and (c.is_supply(cathode) or c.pulled(cathode)):
             yield finding("error", "led_reversed", f"LED {ref} is reversed and never lights", [ref], ends)
         elif led and (amps := led_current(c, ends)) > 0.03:
             yield finding("warning", "led_current", f"LED {ref} would draw about {amps * 1000:.0f} mA", [ref], ends,
@@ -381,41 +375,14 @@ def logic_levels(c):
                               fix="Shift the level, or confirm the pin tolerates it")
 
 
-def pin_functions(home):
-    """The alternate functions that the schematic's symbols give each pin: {symbol: {pin: names}}."""
-    found = {}
-    for path in home.dir.glob("**/*.kicad_sch"):
-        text = path.read_text(encoding="utf-8")
-        for symbol in children(child(parse(text), "lib_symbols", []), "symbol") if "(alternate " in text else ():
-            found[str(symbol[1])] = {str(child(pin, "number")[1]): {str(a[1]) for a in children(pin, "alternate")}
-                                     for unit in children(symbol, "symbol") for pin in children(unit, "pin")}
-    return found
-
-
-def misplaced_signals(c, home):
-    """A bus line on a pin of the chip that cannot carry it, while another pin can."""
-    functions = pin_functions(home)
-    for net, nodes in c.nets.items():
-        word = re.search(r"(?:^|[^A-Z])(SCK|MISO|MOSI|SDA|SCL)$", net.upper())
-        for ref, pin in nodes if word else ():
-            table, pins = functions.get(c.parts[ref]["symbol"], {}), c.parts[ref]["pins"]
-            able = {p for p in pins if any(re.search(rf"(^|_){word[1]}$", name)
-                                           for name in (*table.get(p, ()), *c.roles(ref, p)))}
-            if able and pin not in able:
-                yield finding("warning", "wrong_pin", f"{net} is on {ref} {pins[pin]['name']}, but its {word[1]} is on "
-                              f"{', '.join(sorted(pins[p]['name'] for p in able))}", [ref], [net],
-                              fix="Move it, unless the program drives this line itself")
-
-
 def missing_pads(c, home):
     shapes = {}
     for ref, part in c.parts.items():
         name = part["footprint"]
         if name not in shapes:
-            try:
-                shapes[name] = {p.GetNumber() for p in footprint(name, str(home.dir)).Pads()}
-            except (ValueError, OSError):
-                shapes[name] = None
+            library, item = split_name(name, home.pro, "footprints")
+            drawing = library / f"{item}.kicad_mod"
+            shapes[name] = drawing.is_file() and {*re.findall(r'\(pad "([^"]*)"', drawing.read_text(encoding="utf-8"))}
         lost = {n: p["net"] for n, p in part["pins"].items() if shapes[name] and n not in shapes[name]
                 and not p["net"].startswith("unconnected-")}
         if lost:
@@ -446,7 +413,7 @@ def meets(c, ref, net, rule):
     if need == "pulldown":
         return c.pulled(net, up=False)
     if need == "pullup":
-        return c.pulled(net) or c.on(net, "U") != [ref]
+        return c.pulled(net) or rule.get("unless_driven") and c.on(net, "U") != [ref]
     if need == "capacitor":
         return any((number(c.parts[r]["value"]) or 0) >= rule["least"] for r in c.capacitors(net))
     low, high = rule["ohms"]
@@ -454,16 +421,17 @@ def meets(c, ref, net, rule):
         low <= (number(c.parts[r]["value"]) or 0) <= high for r in c.on(net, "R"))
 
 
-RULES = [supply_capacitors, shared_capacitors, regulator_output, grounded_reference, usb_surges, supply_pins,
+RULES = [supply_capacitors, shared_capacitors, regulator_output, grounded_reference, supply_pins,
          crossed_pairs, regulator_voltage, transistor_gates, i2c, usb_c, crystals,
-         diodes, capacitor_stress, logic_levels, chip_rules]
+         diodes, capacitor_stress, logic_levels, chip_rules, *signals.RULES]
 
 
 def inspect(design, home=None):
     if not design.parts:
         return [finding("warning", "not_run", "The circuit checks did not run: the design has no parts")]
-    from_files = [*misplaced_signals(design, home), *missing_pads(design, home)] if home else []
-    return [found for rule in RULES for found in rule(design)] + from_files
+    if home:
+        design.functions = signals.pin_functions(home)
+    return [found for rule in RULES for found in rule(design)] + list(missing_pads(design, home) if home else ())
 
 
 def unverified(c, spec):

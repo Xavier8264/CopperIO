@@ -22,7 +22,7 @@ MUST_FIX = {"unconnected_items", "missing_footprint"}
 STAGES = {"schematic": {"erc", "circuit", "parts"}, "placement": {"drc", "fab", "layout"},
           "routing": {"drc", "fab", "layout"},
           "release": {"erc", "circuit", "parts", "drc", "layout", "fab", "simulation", "review"}}
-ON_BOARD = {"circuit", "layout", "simulation"}  # pcbnew is not safe to use from two threads
+ON_BOARD = {"layout", "simulation"}
 PLACED = {"not_run", "courtyards_overlap", "malformed_courtyard", "pth_inside_courtyard", "npth_inside_courtyard",
           "invalid_outline", "copper_edge_clearance", "items_not_allowed", "missing_footprint", "duplicate_footprints",
           "extra_footprint", "net_conflict", "fab_size", "fab_layers", "decoupling_far", "crystal_far",

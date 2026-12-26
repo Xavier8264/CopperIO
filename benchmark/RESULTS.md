@@ -2,42 +2,80 @@
 
 | Set | Caught |
 |---|---|
-| Held-back faults, first run | **13 of 25** (KiCad alone 8) |
-| Held-back faults, now | **16 of 25** (KiCad alone 8) |
+| Second held-back set, first run | **7 of 31** (KiCad alone 6) |
+| First held-back set, first run | **13 of 25** (KiCad alone 8) |
+| Second held-back set, now | **26 of 31** (KiCad alone 6) |
+| First held-back set, now | **25 of 25** (KiCad alone 8) |
 | Known faults | **47 of 48** (KiCad alone 19) |
 
-The first line is the fairest guide to a new mistake. Those faults were written from published lists of common mistakes, for another board, and first run with the checks frozen at commit 4c054a6. Some were then used to improve the checks, so the second line is no longer independent. The checks were developed against the known faults: read that line as a regression test, not a rating. CopperIO's authors chose both sets.
+Only the two first runs say anything about a new mistake, and they say that most get past these checks. Each set was written for a board the checks had not seen, from published lists of common mistakes, and run before the checks were changed for it: at commit 4c054a6 for the first set and 7d5d42b for the second. Nine rules written for the misses of the first set caught nothing more in the second. The other lines are regression tests, because the checks were then improved with those very faults. CopperIO's authors chose all three sets. What rules miss is why a design also needs its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here.
 
-Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net at fault. Known faults also need the right code. The clean boards give: `board/` 0 errors, 39 warnings; `sensor/` 0 errors, 31 warnings. False alarms on published boards are in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
+Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net at fault. Known faults also need the right code. One surge protection fault is in the clean board too, so there the finding itself counts. The clean boards give: `board/` 0 errors, 41 warnings; `sensor/` 0 errors, 33 warnings; `charger/` 0 errors, 62 warnings. False alarms on published boards are in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
 
-## Held-back faults
+## Second held-back set
+
+| Fault | Stage | CopperIO | KiCad alone |
+|---|---|---|---|
+| Charge current set to 5 A instead of 0.5 A | schematic | caught: chip_rule | no |
+| Battery connector wired backwards | schematic | **missed** | no |
+| Converter's feedback resistors swapped | schematic | caught: feedback_voltage | no |
+| Converter's output capacitor 100 nF instead of 22 uF | schematic | caught: regulator_output | no |
+| Converter's enable pin tied to ground | schematic | caught: switched_off | no |
+| Converter's inductor 2.2 mH instead of 2.2 uH | schematic | caught: inductor_value | no |
+| Flash supplied straight from the battery | schematic | **missed** | no |
+| Flash chip select has no pull-up | schematic | caught: chip_rule | no |
+| Processor strapped to its bootloader | schematic | caught: chip_rule | no |
+| Reset held low | schematic | caught: chip_rule, switched_off | no |
+| Transmit wired to transmit on the RS-485 chip | schematic | caught: uart_crossed | no |
+| RS-485 A and B swapped at the connector | schematic | **missed** | no |
+| RS-485 termination 120k instead of 120 | schematic | caught: bus_termination | no |
+| RS-485 driver enable tied low, so it never sends | schematic | caught: switched_off | no |
+| No surge protection on the RS-485 lines | schematic | caught: no_surge_protection | no |
+| Debug clock and data swapped | schematic | caught: wrong_pin | no |
+| Op-amp inputs swapped | schematic | caught: positive_feedback | no |
+| Temperature filter a million times too slow | schematic | **missed** | no |
+| Thermistor has no resistor to divide against | schematic | caught: thermistor_divider | no |
+| 8 MHz crystal on the 32 kHz oscillator pins | schematic | caught: crystal_pins | no |
+| Processor's analog supply left open | schematic | caught: no_decoupling, power_pin_not_driven | yes |
+| Button shorts the 3.3 V rail to ground | schematic | caught: switch_shorts_supply | no |
+| P-channel transistor in a low-side switch | schematic | caught: transistor_backwards | no |
+| Charger's status LED reversed | schematic | caught: led_reversed | no |
+| Converter's inductor 20 mm from its chip | layout | caught: clearance, shorting_items, solder_mask_bridge, track_dangling, unconnected_items | yes |
+| Feedback resistors far from the converter | layout | caught: track_dangling, unconnected_items | yes |
+| Battery track 0.15 mm wide | layout | **missed** | no |
+| Open via in a small solder pad | layout | caught: clearance, hole_clearance | yes |
+| Battery connector opens into the board | layout | caught: connector_inside | no |
+| Ground pour cut in two by a slot | layout | caught: unconnected_items, via_dangling | yes |
+| Fast signal under the crystal | layout | caught: clearance, track_under_crystal, unconnected_items | yes |
+
+## First held-back set
 
 | Fault | Stage | CopperIO | KiCad alone |
 |---|---|---|---|
 | LED resistor not wired to its LED | schematic | caught: led_without_resistor | no |
 | Sensor supplied from 5 V instead of 3.3 V | schematic | caught: logic_level | no |
-| One of the processor's decoupling capacitors left out | schematic | **missed** | no |
-| Regulator output capacitor left out | schematic | **missed** | no |
-| Reset pull-up left out | schematic | **missed** | no |
+| One of the processor's decoupling capacitors left out | schematic | caught: shared_decoupling | no |
+| Regulator output capacitor left out | schematic | caught: regulator_output | no |
+| Reset pull-up left out | schematic | caught: chip_rule | no |
 | Sensor's mode-select input left floating | schematic | caught: pin_not_connected, pin_not_driven | yes |
 | Sensor's address input left floating | schematic | caught: pin_not_connected | yes |
 | LED resistor 22 ohm instead of 1k | schematic | caught: led_current | no |
 | MOSI and MISO swapped at the programming header | schematic | caught: crossed_pair | no |
-| Clock on the wrong processor pin | schematic | **missed** | no |
+| Clock on the wrong processor pin | schematic | caught: wrong_pin | no |
 | 5 V processor talking to a 3.3 V sensor | schematic | caught: logic_level | no |
 | Chip ground pin not connected | schematic | caught: pin_not_connected, power_pin_not_driven | yes |
 | Power and ground swapped at the programming header | schematic | caught: supply_reversed | no |
 | Crystal load capacitors 18 nF instead of 18 pF | schematic | caught: crystal_load | no |
-| I2C pull-ups 470k instead of 4.7k | schematic | **missed** | no |
-| Analog reference shorted to ground | schematic | **missed** | no |
+| I2C pull-ups 470k instead of 4.7k | schematic | caught: i2c_weak_pullup | no |
+| Analog reference shorted to ground | schematic | caught: reference_grounded | no |
 | Regulator input fed from its own output | schematic | caught: regulator_loop | no |
-| Processor drawn on a footprint with too few pads | schematic | **missed** | no |
-| No surge protection on the USB connector | schematic | **missed** | no |
+| Processor drawn on a footprint with too few pads | schematic | caught: pin_without_pad | no |
+| No surge protection on the USB connector | schematic | caught: no_surge_protection | no |
 | Hand-drawn footprint with pads 0.2 mm out of place | layout | caught: clearance, shorting_items, silk_over_copper, starved_thermal, unconnected_items | yes |
 | Crystal placed 20 mm from its chip | layout | caught: crystal_far, unconnected_items | yes |
 | Decoupling capacitor on the far side of the board | layout | caught: clearance, courtyards_overlap, decoupling_far, shorting_items, silk_over_copper, solder_mask_bridge, unconnected_items | yes |
 | Buried via the factory does not make as standard | layout | caught: via_dangling | yes |
-| Clock track 60 mm longer than it needs to be | layout | **missed** | no |
+| Clock track 60 mm longer than it needs to be | layout | caught: track_detour | no |
 | Sensor rotated half a turn after routing | layout | caught: clearance, shorting_items, silk_over_copper, silk_overlap, solder_mask_bridge, unconnected_items | yes |
 
 ## Known faults

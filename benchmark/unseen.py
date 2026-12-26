@@ -1,5 +1,5 @@
-"""Faults written before the checks were changed to catch more, for a third board. They follow the sections of
-https://github.com/azonenberg/pcb-checklist, one or more for each section the board has parts for."""
+"""A second set of faults the checks were not tuned on, written for a third board and first run at commit 7d5d42b. They
+follow the sections of https://github.com/azonenberg/pcb-checklist, for each one the board has parts for."""
 import faults
 from faults import ANY, add_track, copper, shift, without, wiring
 
@@ -117,8 +117,8 @@ def _(board):
 def _(board):
     pads = [p.GetPosition() for p in part(board, "Y1").Pads()]
     left, right = min(p.x for p in pads), max(p.x for p in pads)
-    y = part(board, "Y1").GetPosition().y
-    add_track(board, "FLASH_CLK", [pcbnew.VECTOR2I(left - MM, y), pcbnew.VECTOR2I(right + MM, y)], layer=pcbnew.B_Cu)
+    y = part(board, "Y1").GetPosition().y - int(0.5 * MM)
+    add_track(board, "FLASH_CLK", [pcbnew.VECTOR2I(left, y), pcbnew.VECTOR2I(right, y)], layer=pcbnew.B_Cu)
 
 
 UNSEEN = faults.FAULTS[start:]
