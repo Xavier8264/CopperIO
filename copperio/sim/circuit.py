@@ -404,7 +404,8 @@ class Circuit:
             name = f"M{len(self.lines)}"
             pins = " ".join(self.nodes[net] for net in (a, control, c, c))
             self.lines.append(f"{name} {pins} {model} w=1 l=1 off")
-            self.flow(ref, a, c, f"i(@{name}[id])")
+            into, out = (a, c) if kind == "nmos" else (c, a)  # ngspice gives a conducting PMOS a positive drain current
+            self.flow(ref, into, out, f"i(@{name}[id])")
         self.driven |= {a, c}
 
     def amplifiers(self, ref, part):

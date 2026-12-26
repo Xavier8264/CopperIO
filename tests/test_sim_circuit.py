@@ -259,3 +259,12 @@ def test_soft_started_supply_solves(board):
                           "U3": {"input": "VREG_VIN", "output": "VREG_VOUT", "volts": 1.1, "dropout": 0.3, "max": 0.1}}),
         milliseconds=5)["rails"]
     assert rails["VM"]["volts"] == pytest.approx(11.9, abs=0.2) and rails["+5V"]["volts"] == pytest.approx(4.96, abs=0.02)
+
+
+@pytest.mark.parametrize("kind,gate,rail", [("NMOS", "+5V", "GND"), ("PMOS", "GND", "+5V")])
+def test_transistor_passes_on_the_current_it_takes(board, kind, gate, rail):
+    other = "+5V" if rail == "GND" else "GND"
+    circuit = Circuit(board({"J1": J5V, "Q1": part(kind, f"D=OUT G={gate} S={rail}"), "R1": part("100", f"=OUT ={other}")}))
+    op, = circuit.run("op")
+    assert electrical.flow(op, "Q1", "OUT") == pytest.approx(-electrical.flow(op, "R1", "OUT"), rel=0.1)
+    assert abs(electrical.flow(op, "R1", "OUT")) > 0.04
