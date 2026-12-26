@@ -14,7 +14,7 @@ from .boardrules import RULES, Layout, fiducials
 from .circuit import Circuit
 from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin, pcbnew
 from .layout import arrange, courtyard, lift_copper, overlaps, tidy_labels
-from .router import drc, is_pad, is_via, lay, open_nets, pitch_for, prune, route
+from .router import drc, finish, is_pad, is_via, lay, open_nets, pitch_for, prune, route
 
 VIA_MM = 3  # a via counts as much as this many mm of track
 REACH = (1.5, 3, 5, 8)
@@ -89,7 +89,8 @@ def anchor(board, design):
 
 
 def attempt(home, dice, keep, design, seconds):
-    """Nudge parts near one spot, lift the copper round it and route that again. None when the parts do not fit."""
+    """Nudge parts near one spot, lift the copper round it and route that again. Returns the board, its open
+    connections and the copper to leave alone, or None when the parts do not fit."""
     board, fab = home.load(), FABS[home.spec.get("fab", "jlcpcb")]
     codes = set(range(1, board.GetNetCount()))
     router, missing = open_nets(board, fab, codes)
@@ -124,7 +125,7 @@ def attempt(home, dice, keep, design, seconds):
     router, missing = open_nets(board, fab, codes)
     prune(board, router.loose, fixed)
     tidy_labels(board, near)
-    return board, sum(missing.values())
+    return board, sum(missing.values()), fixed
 
 
 def climb(folder, seed, seconds, keep):
@@ -139,6 +140,7 @@ def climb(folder, seed, seconds, keep):
     while (left := until - time.time()) > 0:
         made = attempt(best, dice, keep, design, min(left, 25))
         if made and (made[1], cost(made[0])) < (fewest, top[-1]):
+            finish(trial, made[0], made[2])
             result = score(trial, made[0], design)
             if result < top:
                 top, fewest = result, made[1]

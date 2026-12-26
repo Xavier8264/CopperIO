@@ -13,6 +13,12 @@ from copperio.layout import place
 from copperio.pairs import offset
 from copperio.placer import _spread
 from copperio.router import route
+
+
+from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
+from copperio.layout import place
+from copperio.pairs import offset
+from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
 from copperio.server import run_tool
 from copperio.silkscreen import silkscreen
@@ -47,7 +53,7 @@ def test_design_passes_kicads_own_checks(sensor):
     report = kicad_drc(Project(project))
     assert drawn["open_pins"] == [] and placed["overlaps"] == [] and routed["open"] == {}
     assert report["unconnected_items"] == [] and report["schematic_parity"] == []
-    assert [v for v in report["violations"] if v["severity"] == "error"] == []
+    assert [v for v in report["violations"] if v["severity"] == "error" or v["type"] == "via_dangling"] == []
 
 
 def test_parts_sit_by_the_pin_they_serve(sensor):
@@ -191,3 +197,23 @@ def test_pour_can_fill_part_of_a_layer(sensor, tmp_path):
     boxes = {net: fill.BBox() for net, fill in area.items()}
     assert boxes["+3V3"].GetLeft() >= left + 25 * MM and boxes["+3V3"].GetBottom() <= top + 28 * MM
     assert boxes["GND"].GetWidth() > 40 * MM and not area["GND"].Collide(point(board, 32, 20), 0)
+
+
+def test_no_cooling_vias_where_a_footprint_has_its_own(sensor):
+    board, counts = Project(sensor[0]).load(), []
+    for holes in (0, 1):
+        shape = pcbnew.FOOTPRINT(board)
+        for drill in [0] + [0.3] * holes:
+            pad = pcbnew.PAD(shape)
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH if drill else pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.PAD.PTHMask() if drill else pcbnew.PAD.SMDMask())
+            pad.SetSize(pcbnew.VECTOR2I_MM(*[0.5 if drill else 3] * 2))
+            pad.SetDrillSize(pcbnew.VECTOR2I_MM(drill, drill))
+            pad.SetNet(board.FindNet("GND"))
+            shape.Add(pad)
+        shape.SetPosition(point(board, 100 + 50 * holes, 100))
+        board.Add(shape)
+        before = len(board.GetTracks())
+        thermal_vias(Router(board, FABS["jlcpcb"], 1.0), {board.FindNet("GND").GetNetCode()})
+        counts.append(len(board.GetTracks()) - before)
+    assert counts[0] and not counts[1]

@@ -429,12 +429,14 @@ def add_via(board, spot, net):
 
 
 def thermal_vias(router, only):
-    """A grid of vias under every large ground pad that a pour can cool."""
+    """A grid of vias under every large pad that a pour on another layer can cool, unless its footprint has holes there."""
     board = router.board
+    drilled = [p for p in board.GetPads() if p.HasHole()]
     for pad in list(board.GetPads()):
         net = router.nets.get(pad.GetNetCode())
         side = min(pad.GetSize().x, pad.GetSize().y) / MM
-        if not net or net.code not in only or not net.poured or side < 1.5 or pad.HasHole() or any(
+        elsewhere = net and net.poured - {pad.GetPrincipalLayer()}
+        if not elsewhere or net.code not in only or side < 1.5 or any(pad.HitTest(p.GetPosition()) for p in drilled) or any(
                 t.Type() == pcbnew.PCB_VIA_T and pad.HitTest(t.GetPosition()) for t in board.GetTracks()):
             continue
         poly = pcbnew.SHAPE_POLY_SET()
@@ -553,12 +555,18 @@ def drc(home, board):
     return json.loads(report.read_text(encoding="utf-8"))
 
 
-def feed_starved_pads(home, board):
-    """Join a pad solidly to its pour where KiCad finds too few thermal spokes."""
-    found = {i["uuid"] for v in drc(home, board)["violations"] if v["type"] == "starved_thermal" for i in v["items"]}
+def finish(home, board, kept):
+    """Join pads solidly to a pour that KiCad finds has too few spokes, and drop new vias that join one layer only."""
+    found = {}
+    for violation in drc(home, board)["violations"]:
+        found.setdefault(violation["type"], set()).update(i["uuid"] for i in violation["items"])
     for pad in board.GetPads():
-        if pad.m_Uuid.AsString() in found:
+        if pad.m_Uuid.AsString() in found.get("starved_thermal", ()):
             pad.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+    for track in list(board.GetTracks()):
+        if track.m_Uuid.AsString() in found.get("via_dangling", set()) - kept:
+            board.Delete(track)
+    prune(board, [], kept)
     fill_zones(board)
 
 
@@ -611,7 +619,7 @@ def route(project: str, nets: list[str] | None = None, fresh: bool = False, seco
     laid = lay(board, fab, pitch, codes, deadline, tips)
     make_room(board, fab, pitch, codes, laid, deadline, tips)
     prune(board, open_nets(board, fab, codes)[0].loose, kept)
-    feed_starved_pads(home, board)
+    finish(home, board, kept)
     report = drc(home, board)
     router, missing = open_nets(board, fab, codes)
     named = re.findall(r"\[([^\]]+)\]", " ".join(i["description"] for v in report["unconnected_items"] for i in v["items"]))
