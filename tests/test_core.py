@@ -78,9 +78,22 @@ def test_new_part_lifts_the_copper_it_lands_on(sensor):
     part = board.FindFootprintByReference("D1")
     part.Move(under.GetStart() - next(iter(part.Pads())).GetPosition())
     before = [t.GetNetname() for t in board.GetTracks()]
-    lift_copper(board, set(), ["D1"])
+    lift_copper(board, set(), {"D1"})
     after = [t.GetNetname() for t in board.GetTracks()]
     assert after.count("CC1") < before.count("CC1") and after.count("+3V3") > 0
+
+
+def test_rewired_pad_lifts_its_old_track(sensor):
+    board = Project(sensor[0]).load()
+    part = board.FindFootprintByReference("D1")
+    pad = next(p for p in part.Pads() if p.GetNetname() == "LED_A")
+    count = lambda: [t.GetNetname() for t in board.GetTracks()].count("LED_A")
+    before = count()
+    lift_copper(board, set(), {"D1"})
+    assert count() == before
+    pad.SetNet(board.FindNet("CC1"))
+    lift_copper(board, set(), {"D1"})
+    assert count() < before
 
 
 def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
