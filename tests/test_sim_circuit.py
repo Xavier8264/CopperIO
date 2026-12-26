@@ -4,7 +4,7 @@ import math
 import pytest
 
 from copperio.kicad import Project
-from copperio.sim import electrical
+from copperio.sim import electrical, ngspice
 from copperio.sim.circuit import Circuit, fixed_volts, rail_volts
 
 
@@ -217,3 +217,23 @@ def test_unverified_numbers_are_named(board):
     assert not any("loads.U2" in line for line in named)
     with pytest.raises(ValueError, match="U9"):
         electrical.simulate_circuit(path, changes={"regulators": {"U9": {}}})
+
+
+def test_operating_point_that_does_not_converge_is_reached_in_time():
+    """A 12 V buck to 4.96 V behind a reverse-polarity FET, cut down from a board whose rails all read 0 V."""
+    lines = """
+Vss ss 0 dc 1 pwl(0 0 1m 1)
+.options savecurrents rshunt=1e10 itl1=500
+R9 n11 n9 0.05
+B11 x11 0 V=(0.5+0.5*tanh(20*(v(n10)-1)))*(max(v(n10),0)*0.5*(1+tanh(1000*(4.96*v(ss)-v(n11)))))
+V10s x11 n9 0
+B13 n10 0 I=i(V10s)*v(n9)/(0.9*max(v(n10),1))
+C37 n11 0 47u
+R96 n38 n39 0.05
+.model q99 pmos(vto=-1.5 kp=25.641)
+M100 n38 n74 n10 n10 q99 w=1 l=1
+V148 p 0 dc 12 pwl(0 0 1m 12)
+R149 p n39 0.05
+B161 n11 0 I=0.01*tanh(v(n11)/0.3)""".splitlines()[1:]
+    op, = ngspice.run(lines, ["op"])
+    assert op["v(n10)"][0] == pytest.approx(12, abs=0.1) and op["v(n11)"][0] == pytest.approx(4.96, abs=0.01)

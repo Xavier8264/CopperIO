@@ -1,5 +1,6 @@
 """Runs a netlist in the ngspice library that ships with KiCad. It runs in a child process: ngspice exits on errors."""
 import ctypes
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,9 +50,14 @@ def child(library, deck, analyses):
     leave = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int,
                              ctypes.c_void_p)(lambda *_: 0)
     spice.ngSpice_Init(text, None, leave, None, None, None, None)
-    for command in ["set ngbehavior=psa", f"source {deck}"]:
+    # An operating point that does not converge is where 20 ms of time ends, as ngspice's own 10 us is too short.
+    # That method holds a ramped supply at 0 V, so only a transient keeps the ramps.
+    for command in ["set ngbehavior=psa", "optran 1 1 1 10u 20m 0"]:
         spice.ngSpice_Command(command.encode())
+    steady = Path(deck).with_suffix(".steady")
+    steady.write_text(re.sub(r" pwl\(.*?\)", "", Path(deck).read_text(encoding="utf-8")), encoding="utf-8")
     for i, analysis in enumerate(analyses):
+        spice.ngSpice_Command(f"source {deck if analysis.startswith('tran') else steady}".encode())
         spice.ngSpice_Command(analysis.encode())
         kept = "allv" if analysis.startswith("ac") else ""
         spice.ngSpice_Command(f"write {Path(deck).with_suffix(f'.{i}')} {kept}".encode())
