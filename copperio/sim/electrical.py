@@ -135,7 +135,7 @@ def start_faults(circuit, op, start):
         peak = float(volts[abs(volts).argmax()])
         if after >= len(volts):
             faults.append(finding("error", "rail_never_settles", f"{net} is still moving when start-up ends", nets=[net],
-                                  fix="Run a longer start-up with milliseconds, or check its load and capacitance."))
+                                  fix="Check its load and capacitance."))
         elif abs(peak) > max(abs(low), abs(high)) and low <= final <= high:
             faults.append(finding("warning", "start_overshoot", f"{net} peaks at {peak:.3g} V while starting", nets=[net],
                                   fix="Slow the supply's rise or add damping."))
@@ -151,7 +151,7 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
     """Run the circuit in SPICE: every rail against its plan, a cold start, and each fault with a fix.
     Answer the numbers under missing (their keys are spec keys) and run again; until then the value under used stands in.
     load: typical, or full, which also turns on the transistors and LEDs that chips drive.
-    test: start-up (supplies rise in 1 ms), sweep (the first source from sweep[0] to sweep[1] volts) or response (gain
+    test: start-up (supplies rise in 1 ms; a rail still moving gets ten times as long), sweep (the first source from sweep[0] to sweep[1] volts) or response (gain
     from the first source, 1 Hz to 10 MHz). nets are the nets to trace, saved whole to output/scope.csv.
     changes are spec keys to try without saving; a finding's try can be passed back as is. Chip outputs stay idle
     unless pins states them. The netlist is saved to output/circuit.cir."""
@@ -163,6 +163,14 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
         analyses |= {"sweep": f"dc {source['name']} {low} {high} {(high - low) / 100}", "response": "ac dec 20 1 10meg"}
     op, start, *extra = circuit.run("op", analyses["start-up"], *([analyses[test]] if test != "start-up" else []))
     settled, faults = start_faults(circuit, op, start)
+    scope = extra[0] if extra else start
+    slow = {f["nets"][0] for f in faults if f["code"] == "rail_never_settles"}
+    if slow:
+        longer, = circuit.run(f"tran {milliseconds / 200}m {milliseconds * 10}m")
+        scope = extra[0] if extra else longer
+        times, late = start_faults(circuit, op, longer)
+        settled |= {net: times[net] for net in slow}
+        faults = [f for f in faults if f["nets"][0] not in slow] + [f for f in late if f["nets"][0] in slow]
     faults = [*rail_faults(circuit, op), *regulator_faults(circuit, op), *part_faults(circuit, op), *faults]
     circuit.project.out.mkdir(parents=True, exist_ok=True)
     (circuit.project.out / "circuit.cir").write_text(circuit.deck(), encoding="utf-8")
@@ -172,7 +180,6 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
                                            "start_peak_amps": round3(-start.amps[ref, net].min())}
                           for (ref, net), s in circuit.sources.items()}} | circuit.verdict(faults)
     traced = [*(nets or []), *(n for n in rails(circuit) if n not in (nets or []))]
-    scope = extra[0] if extra else start
     columns = np.column_stack([scope.x.real, *(abs(scope.volts[n]) if test == "response" else scope.volts[n]
                                                for n in traced)])
     np.savetxt(circuit.project.out / "scope.csv", columns, "%.6g", ",", comments="",

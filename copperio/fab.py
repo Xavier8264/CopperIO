@@ -88,7 +88,9 @@ def library_spot(part, drawing, mirrored):
     """Where the factory's own drawing of a part has to go, and how far it must turn, for its pads to land on ours, as
     (position in mm with y up, angle, whether the pad numbers agree). None when it does not fit."""
     place = lambda at: complex(-at.x if mirrored else at.x, -at.y) / MM
-    own = [(pad.GetNumber(), place(pad.GetPosition())) for pad in part.Pads()]
+    poles = {"A", "K"} & {name for names, _ in drawing for name in names}
+    name = lambda pad: pad.GetPinFunction() if pad.GetPinFunction() in poles else pad.GetNumber()
+    own = [(name(pad), place(pad.GetPosition())) for pad in part.Pads()]
     numbers = Counter(number for number, _ in own)
     middle = lambda spots: sum(spots) / len(spots)
     angle = part.GetOrientationDegrees()
