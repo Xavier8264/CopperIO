@@ -1,13 +1,16 @@
 """Factory files, panels and pictures of the board."""
+import cmath
 import csv
 import importlib.util
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -17,6 +20,7 @@ from PIL import ImageOps
 from .checks import signed
 from .history import project_files, version_of
 from .kicad import FABS, MAJOR, MM, Project, fill_zones, net_count, outline, pcbnew, run, size_mm
+from .parts import library_pads
 
 ORDER = {
     "jlcpcb": {"site": "https://cart.jlcpcb.com/quote", "steps": [
@@ -80,27 +84,69 @@ def write_bom(path, lines, style):
     write_csv(path, [[line[k] for k in BOMS[style].values()] for line in lines], BOMS[style])
 
 
-def placements(board, factory):
-    """Rows of designator, x, y, side, rotation. JLCPCB reads bottom rotations mirrored and also places through-hole
-    parts, by the middle of their pads. A 'FT Rotation Offset' field turns a part the library draws differently."""
-    rows = []
-    for part in fitted(board):
-        if part.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_POS_FILES or factory == "pcbway" and mount(part) == "THT":
-            continue
-        at = part.GetPosition()
+def library_spot(part, drawing, mirrored):
+    """Where the factory's own drawing of a part has to go, and how far it must turn, for its pads to land on ours, as
+    (position in mm with y up, angle, whether the pad numbers agree). None when it does not fit."""
+    place = lambda at: complex(-at.x if mirrored else at.x, -at.y) / MM
+    own = [(pad.GetNumber(), place(pad.GetPosition())) for pad in part.Pads()]
+    numbers = Counter(number for number, _ in own)
+    middle = lambda spots: sum(spots) / len(spots)
+    angle = part.GetOrientationDegrees()
+    for by_number in (True, False):
+        for quarter in range(0, 360, 90):
+            turned = (180 - angle if mirrored else angle) + quarter
+            pads = [(names, spot * cmath.rect(1, math.radians(turned))) for names, spot in drawing]
+            if by_number:
+                gaps = [spot - pad for number, spot in own if numbers[number] == 1
+                        for names, pad in pads if number in names]
+            elif len(own) == len(pads):
+                shift = middle([spot for _, spot in own]) - middle([pad for _, pad in pads])
+                gaps = [min((spot - pad for _, pad in pads), key=lambda gap: abs(gap - shift)) for _, spot in own]
+            else:
+                return None
+            if len(gaps) > 1 and max(abs(gap - middle(gaps)) for gap in gaps) < 0.5:
+                at = middle(gaps)
+                return complex(-at.real, at.imag) if mirrored else at, turned, by_number
+    return None
+
+
+def placements(home, board, factory):
+    """Rows of designator, x, y, side, rotation, and what is unsure about them. For JLCPCB each part is put where the
+    factory's drawing of it fits the pads; without a drawing it goes by KiCad's angle, through-hole parts by the middle
+    of their pads. A 'FT Rotation Offset' field overrides the angle."""
+    parts = [part for part in fitted(board) if not part.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_POS_FILES
+             and not (factory == "pcbway" and mount(part) == "THT")]
+    codes = {ref: part["fields"].get("LCSC", "") for ref, part in home.netlist().items()}
+    drawings = {}
+    if factory == "jlcpcb":
+        wanted = sorted({codes.get(part.GetReference(), "") for part in parts} - {""})
+        with ThreadPoolExecutor(8) as pool:
+            drawings = dict(zip(wanted, pool.map(library_pads, wanted)))
+    rows, unmatched, unnumbered = [], [], []
+    for part in parts:
+        ref, at, angle = part.GetReference(), part.GetPosition(), part.GetOrientationDegrees()
         if mount(part) == "THT" and part.GetPadCount():
             box = pcbnew.BOX2I()
             for pad in part.Pads():
                 box.Merge(pad.GetBoundingBox())
             at = box.Centre()
-        angle = part.GetOrientationDegrees()
-        if part.IsFlipped() and factory == "jlcpcb":
+        at, mirrored = complex(at.x, -at.y) / MM, part.IsFlipped() and factory == "jlcpcb"
+        if mirrored:
             angle = 180 - angle
+        spot = library_spot(part, drawings.get(codes.get(ref), []), mirrored)
         if part.HasField("FT Rotation Offset"):
             angle += float(part.GetFieldText("FT Rotation Offset") or 0)
-        rows.append([part.GetReference(), round(at.x / MM, 4), round(-at.y / MM, 4),
-                     "Bottom" if part.IsFlipped() else "Top", round(angle % 360, 2)])
-    return sorted(rows)
+        elif spot:
+            at, angle, numbered = spot
+            unnumbered += [] if numbered else [ref]
+        else:
+            unmatched.append(ref)
+        rows.append([ref, round(at.real, 4), round(at.imag, 4), "Bottom" if part.IsFlipped() else "Top",
+                     round(angle % 360, 2)])
+    unsure = [f"{text}: {', '.join(sorted(refs))}" for text, refs in (
+        ("rotation taken from KiCad, not compared with the factory's library", unmatched),
+        ("fits the factory's drawing by shape only, its pads are numbered differently", unnumbered)) if refs]
+    return sorted(rows), unsure
 
 
 def write_placements(path, rows):
@@ -203,7 +249,7 @@ def export_factory(project: str, factory: str = "") -> dict:
     write_csv(bare / "stackup.csv", [[layer.get(k, "") for k in ("Name", "Type", "Material", "Thickness", "Color")]
                                      for layer in job["MaterialStackup"]],
               ["Name", "Type", "Material", "Thickness mm", "Color"])
-    lines, spots = bom_lines(home, board), placements(board, factory)
+    lines, (spots, unsure) = bom_lines(home, board), placements(home, board, factory)
     write_bom(out / "bom.csv", lines, factory)
     write_placements(out / "cpl.csv", spots)
     for style in BOMS:
@@ -243,7 +289,7 @@ def export_factory(project: str, factory: str = "") -> dict:
             f"parts_without_{key}": [line["refs"] for line in lines if not line[key]],
             "factory_cannot_make": beyond(FABS[factory], facts), "order_as": facts, "order_at": order["site"],
             "how_to_upload": order["steps"], "parts_placed": len(spots),
-            "unverified": ["part rotations: compare each polarised part with the factory's placement preview"]}
+            "unverified": [*unsure, "part rotations: compare each polarised part with the factory's placement preview"]}
 
 
 
@@ -338,7 +384,7 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
         if not tab_places(board, outline(board).BBox(), True):
             raise ValueError("Parts fill every edge, so there is no place for panel tabs; ask the factory to panel it")
     shape = outline(board)
-    lines, spots = bom_lines(home, board, rows * cols), placements(board, factory)
+    lines, (spots, unsure) = bom_lines(home, board, rows * cols), placements(home, board, factory)
     box = shape.BBox()
     width, height, gap, rail = box.GetWidth(), box.GetHeight(), 0 if score else 2 * MM, round(rail_mm * MM)
     if score and shape.Outline(0).Area() < 0.999 * width * height:
@@ -444,7 +490,7 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
     if over:
         notes.append(f"{', '.join(over)} reach past the board edge and may hit the next board")
     return {"folder": str(out), "board": str(pcb), "boards": rows * cols, "size_mm": size,
-            "layers": job["GeneralSpecs"]["LayerNumber"], "notes": notes}
+            "layers": job["GeneralSpecs"]["LayerNumber"], "notes": notes, "unverified": unsure}
 
 
 def view(project: str, what: str = "3d", side: str = "top", page: int = 1, version: int = 0) -> Path:

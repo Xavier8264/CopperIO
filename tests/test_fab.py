@@ -110,6 +110,24 @@ def test_placements_follow_each_factory(project):
     assert (led["Mid X"], led["Mid Y"], led["Layer"], led["Rotation"]) == ("120.0", "-115.0", "Bottom", "90.0")
 
 
+def test_jlcpcb_turns_parts_to_its_own_drawing(project, monkeypatch):
+    """The library draws R1 a quarter turn off and 0.3 mm from its middle, and D1 like KiCad."""
+    ours = {ref: [(pad.GetNumber(), complex(pad.GetPosition().x, -pad.GetPosition().y) / 1e6)
+                  for pad in footprint(name).Pads()]
+            for ref, name in (("R1", "Resistor_SMD:R_0603_1608Metric"), ("D1", "LED_SMD:LED_0603_1608Metric"))}
+    drawings = {"R1": [([number], spot * 1j + 0.3) for number, spot in ours["R1"]],
+                "D1": [([number], spot) for number, spot in ours["D1"]]}
+    monkeypatch.setattr(Project, "netlist", lambda home: {ref: {"fields": {"LCSC": ref}} for ref in ours})
+    monkeypatch.setattr(fab, "library_pads", drawings.get)
+    board = project.load()
+    found, unsure = fab.placements(project, board, "jlcpcb")
+    assert not unsure and found == [["D1", 120, -115, "Bottom", 90], ["R1", 110, -109.7, "Top", 270]]
+    drawings["D1"] = [(["A" + number], spot) for number, spot in ours["D1"]]
+    drawings["R1"] = []
+    found, unsure = fab.placements(project, board, "jlcpcb")
+    assert found[1][4] == 0 and [text.split(": ")[1] for text in unsure] == ["R1", "D1"]
+
+
 def test_open_connection_makes_a_draft(project):
     board = project.load()
     board.Delete(next(t for t in board.GetTracks() if t.GetLayer() == pcbnew.B_Cu))
