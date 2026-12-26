@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-BOOTROM = "https://raw.githubusercontent.com/wokwi/rp2040js/f51207d8992266da29100434d5bd8d0aee61146d/demo/bootrom.ts"
+BOOTROM = "https://cdn.jsdelivr.net/gh/wokwi/rp2040js@f51207d8992266da29100434d5bd8d0aee61146d/demo/bootrom.ts"
 RENODE = {"stm32f1": "stm32f103", "stm32f4": "stm32f4"}
 CACHE = Path(os.environ.get("COPPERIO_CACHE", Path.home() / ".cache/copperio"))
 

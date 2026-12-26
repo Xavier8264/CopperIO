@@ -73,7 +73,14 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"
 claude mcp add copperio -- $py -m copperio
 ```
 
-**macOS and anything else**, with Docker (KiCad for macOS brings a Python that is too old):
+**macOS** with KiCad 11 and Python 3.11 or newer:
+
+```sh
+pipx install "copperio[case,firmware] @ git+https://github.com/Xavier8264/CopperIO"
+claude mcp add copperio -- copperio
+```
+
+**Anything else**, including KiCad 9 and 10 on macOS, whose Python is too old, with Docker:
 
 ```sh
 docker build -t copperio "https://github.com/Xavier8264/CopperIO.git"
@@ -111,8 +118,10 @@ It runs the KiCad version the boards were last saved with: 9, 10 or 11.
 - Differential pairs run side by side but are not length matched; `check` reports the difference.
 - `search_parts` covers JLCPCB/LCSC, and Mouser with a `MOUSER_API_KEY`.
 - EAGLE and PADS imports need KiCad 10 or 11. On KiCad 11 an imported board can lose teardrops; the import says so.
-- The tests run on Linux with KiCad 9, 10 and 11 and on Windows. The Docker image has not been tried on a Mac, and of the
-  chip emulators only the ATmega one was tried on Windows.
+- The tests run on Linux with KiCad 9, 10 and 11, on Windows with KiCad 10 and on a Mac with KiCad 11. The Docker image and
+  the chip emulators have not been tried on a Mac.
+- The rules in `check` miss new kinds of mistake: 24 of 31 on the last hidden set. Datasheet rules in `chips` and a review
+  by a person cover what they miss.
 - Nobody has built a board, printed a case or flashed a chip made with CopperIO yet.
 
 CopperIO was inspired by [Cuprio](https://cuprio.dev), a hosted product. It is not connected with it and shares no code.
