@@ -12,7 +12,7 @@ from ..engine import cli
 
 def library():
     beside = Path(cli()).resolve().parent
-    bundled = [*beside.glob("*ngspice*.dll"), *beside.parent.glob("PlugIns/sim/libngspice*.dylib")]
+    bundled = [*beside.glob("*ngspice*.dll"), *beside.parent.glob("Frameworks/libngspice*.dylib")]
     return str(bundled[0]) if bundled else "libngspice.so.0"
 
 
