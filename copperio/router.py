@@ -221,7 +221,7 @@ class Router:
 
                 def inside(items, area=area, layer=layer, level=self.cu.index(layer), code=zone.GetNetCode()):
                     return [n for n, item in enumerate(items) if isinstance(item, tuple) and item[:2] == (code, level)
-                            and area.Collide(item[3], 0) or not isinstance(item, tuple) and
+                            and item[4] is not zone and area.Collide(item[3], 0) or not isinstance(item, tuple) and
                             item.Type() != pcbnew.PCB_ZONE_T and item.GetNetCode() == code and item.IsOnLayer(layer)
                             and area.Collide(item.GetEffectiveShape(layer), 0)]
 
@@ -231,7 +231,7 @@ class Router:
                 y, x = np.nonzero(mask)
                 level = self.cu.index(layer)
                 cells = level * self.shape[1] * self.shape[2] + (y + rows.start) * self.shape[2] + x + columns.start
-                found.append((zone.GetNetCode(), level, cells, area, inside))
+                found.append((zone.GetNetCode(), level, cells, area, zone, inside))
         return found
 
     def cells(self, item):
