@@ -13,9 +13,10 @@ NEEDS = {"schematic": "spec", "place": "schematic", "route": "placement"}
 def contents(home, step):
     """A fingerprint of what the user saw when approving a step."""
     if step == "spec":
-        seen = {k: v for k, v in home.spec.items() if k not in RESERVED}
+        seen = {k: v for k, v in home.spec.items() if k not in RESERVED | {"chips"}}
     elif step == "schematic":
-        seen = home.sch.read_text(encoding="utf-8") if home.sch.exists() else None
+        rules = json.dumps(home.spec["chips"], sort_keys=True) if "chips" in home.spec else ""
+        seen = home.sch.read_text(encoding="utf-8") + rules if home.sch.exists() else None
     elif not home.pcb.exists():
         seen = None
     else:

@@ -3,10 +3,11 @@ import hashlib
 import json
 import re
 import tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import boardrules, circuit
+from . import boardrules, circuit, sim
 from .evidence import quoted
 from .kicad import FABS, MAJOR, MM, Project, finding, is_ground, number, origin, outline, run
 from .parts import bom
@@ -19,7 +20,9 @@ LIBRARY = {"lib_symbol_issues", "lib_footprint_issues", "lib_footprint_mismatch"
 MISMATCH = {"missing_footprint", "net_conflict"}
 MUST_FIX = {"unconnected_items", "missing_footprint"}
 STAGES = {"schematic": {"erc", "circuit", "parts"}, "placement": {"drc", "fab", "layout"},
-          "routing": {"drc", "fab", "layout"}}
+          "routing": {"drc", "fab", "layout"},
+          "release": {"erc", "circuit", "parts", "drc", "layout", "fab", "simulation", "review"}}
+ON_BOARD = {"circuit", "layout", "simulation"}  # pcbnew is not safe to use from two threads
 PLACED = {"not_run", "courtyards_overlap", "malformed_courtyard", "pth_inside_courtyard", "npth_inside_courtyard",
           "invalid_outline", "copper_edge_clearance", "items_not_allowed", "missing_footprint", "duplicate_footprints",
           "extra_footprint", "net_conflict", "fab_size", "fab_layers", "decoupling_far", "crystal_far",
@@ -42,6 +45,15 @@ def kicad_report(args, *files):
         target = Path(folder) / "report.json"
         run(*args, "--format", "json", "--severity-error", "--severity-warning", "-o", target, *files)
         return json.loads(target.read_text(encoding="utf-8"))
+
+
+def cut_short(violations):
+    """KiCad lists 199 of most kinds and 499 of a few, so what lies beyond must not pass in silence."""
+    for kind, count in Counter(v["type"] for v in violations).items():
+        if count in (199, 499):
+            worst = min((v["severity"] for v in violations if v["type"] == kind), key=RANK.get)
+            yield finding(worst, "cut_short", f"KiCad stopped at {count} {kind} violations, so more may be "
+                          "hidden", fix="Fix these and check again")
 
 
 def owners(violation):
@@ -82,7 +94,7 @@ def drc(home, corner):
     parity = ["--schematic-parity"] if home.sch.exists() else []
     report = kicad_report(("pcb", "drc", *parity), home.pcb)
     return [from_kicad(v, corner) for key in ("violations", "unconnected_items", "schematic_parity")
-            for v in report.get(key, [])]
+            for v in report.get(key, [])] + list(cut_short(report["violations"]))
 
 
 def fab_rules(limits, layers, weight, voltages):
@@ -139,10 +151,10 @@ def fab_drc(home, corner, fab, limits, layers, weight, voltages):
                                "min_through_hole_diameter", "min_track_width", "min_via_annular_width",
                                "min_via_diameter")}}}}), encoding="utf-8")
         report = kicad_report(("pcb", "drc"), target)
-    kept = [v for v in report["violations"] if concerns_fab(v, [item["description"] for item in v["items"]])]
-    return [from_kicad(v | {"severity": "warning" if tolerated(v) else "error",
-                            "description": re.sub(r"rule 'fab (.*?)'", rf"{fab} \1", v["description"])}, corner)
-            for v in kept]
+    judged = [v | {"severity": "warning" if tolerated(v) else "error"} for v in report["violations"]]
+    kept = [v for v in judged if concerns_fab(v, [item["description"] for item in v["items"]])]
+    return [from_kicad(v | {"description": re.sub(r"rule 'fab (.*?)'", rf"{fab} \1", v["description"])}, corner)
+            for v in kept] + list(cut_short(judged))
 
 
 def fab_size(board, limits, layers):
@@ -180,6 +192,14 @@ def supply_chain(home):
                           line["refs"])
 
 
+def simulation(home, unsure):
+    """Faults that show only under power. What the benches had to assume or could not know goes to unsure."""
+    for bench in sim.TOOLS:
+        result = bench(str(home.pro))
+        unsure += [item["ask"] for item in result["missing"]] + result["unverified"]
+        yield from result["findings"]
+
+
 def judge(home, design, claim):
     """A reviewer's finding with its proof checked. Names the design does not have are refused."""
     unknown = [r for r in claim.get("refs", ()) if r not in design.parts]
@@ -208,11 +228,13 @@ def readable(home):
                              f"KiCad {made[1]} to check it")
 
 
-def examine(home, fab, only):
+def examine(home, fab, only, unsure):
+    """Every finding of the checks asked for; what they could not confirm is added to unsure."""
     readable(home)
     limits = FABS[fab]["limits"]
     design = circuit.Circuit(home.netlist(), home.spec)
-    jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design),
+    unsure += circuit.unverified(design, home.spec)
+    jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design, home),
             "parts": lambda: list(supply_chain(home))}
     if home.pcb.exists():
         board = home.load()
@@ -220,7 +242,8 @@ def examine(home, fab, only):
         high = {net: volts for net in design.nets if (volts := abs(design.volts(net) or 0)) > 30}
         jobs |= {"drc": lambda: drc(home, corner), "layout": lambda: boardrules.inspect(design, board, home.load()),
                  "fab": lambda: [*fab_size(board, limits, layers),
-                                 *fab_drc(home, corner, fab, limits, layers, weight, high)]}
+                                 *fab_drc(home, corner, fab, limits, layers, weight, high)],
+                 "simulation": lambda: list(simulation(home, unsure))}
 
     def attempt(name):
         try:
@@ -228,17 +251,18 @@ def examine(home, fab, only):
         except Exception as problem:
             return [finding("error", "not_run", f"The {name} checks did not run: {problem}")]
 
-    asked = {only} if isinstance(only, str) else set(only or jobs)
-    if unknown := asked - {"erc", "circuit", "parts", "drc", "layout", "fab", "review", *STAGES}:
+    asked = {only} if isinstance(only, str) else set(only or jobs.keys() - {"simulation"})
+    if unknown := asked - STAGES["release"] - STAGES.keys():
         raise ValueError(f"No check is called {', '.join(sorted(unknown))}")
-    wanted = [name for name in jobs if name in asked.union(*(STAGES.get(name, ()) for name in asked))]
+    named = asked.union(*(STAGES.get(name, ()) for name in asked))
+    wanted = [name for name in jobs if name in named]
     with ThreadPoolExecutor() as pool:
-        background = {name: pool.submit(attempt, name) for name in wanted if name != "layout"}
-        results = {name: attempt(name) if name == "layout" else None for name in wanted}
+        background = {name: pool.submit(attempt, name) for name in wanted if name not in ON_BOARD}
+        results = {name: attempt(name) if name in ON_BOARD else None for name in wanted}
         results |= {name: job.result() for name, job in background.items()}
     basis = {"erc": "kicad", "drc": "kicad", "fab": limits["source"], "circuit": "netlist", "layout": "geometry",
-             "parts": "supplier"}
-    recorded = home.spec.get("review", {}).get("findings", []) if not only or "review" in asked else []
+             "parts": "supplier", "simulation": "simulation"}
+    recorded = home.spec.get("review", {}).get("findings", []) if not only or "review" in named else []
     found = sorted([{"basis": basis[name]} | f for name in wanted for f in results[name]] + recorded,
                    key=lambda f: RANK[f["severity"]])
     unique = {}
@@ -252,15 +276,17 @@ def examine(home, fab, only):
 def check(project: str, fab: str = "", only: list[str] | None = None, limit: int = 8) -> dict:
     """Verify a KiCad project: schematic rules (erc), board rules and match with the schematic (drc), the factory's
     published limits (fab), circuit mistakes (circuit), layout mistakes (layout), stock (parts) and the recorded AI
-    review (review). only picks some of these, or those that fit a stage: schematic, placement or routing. An error
-    means the board will not work or cannot be made; a warning needs a look. limit caps the findings listed per
-    code; counts are complete, except that KiCad stops at 199 of a kind. Positions are in mm from the outline's
-    top-left corner. basis says what a finding rests on. A check that could not run is reported as not_run, and
-    unverified lists what no check could confirm; neither is a pass, so tell the user about both."""
+    review (review). simulation adds the circuit, power, copper and heat benches; release always runs it, other checks
+    only when it is named. only picks some of these, or those of a stage: schematic, placement, routing or release. An
+    error means the board will not work or cannot be made; a warning needs a look. limit caps the findings listed per
+    code; counts are complete unless cut_short names a kind that KiCad stopped listing. Positions are in mm from the
+    outline's top-left corner. basis says what a finding rests on. A check that could not run is reported as not_run,
+    and unverified lists what no check could confirm; neither is a pass, so tell the user about both."""
     home = Project(project)
     fab = fab or home.spec.get("fab", "jlcpcb")
     dismissed = home.spec.get("dismissed", {})
-    found = examine(home, fab, only)
+    unsure = []
+    found = examine(home, fab, only, unsure)
     standing = [f for f in found if f["id"] not in dismissed]
     listed, seen = [], {}
     for item in standing:
@@ -270,7 +296,7 @@ def check(project: str, fab: str = "", only: list[str] | None = None, limit: int
     return {"ok": not any(f["severity"] == "error" for f in standing), "fab": fab,
             "counts": {level: sum(f["severity"] == level for f in standing) for level in RANK},
             "by_code": seen, "dismissed": len(found) - len(standing), "findings": listed,
-            "unverified": circuit.unverified(circuit.Circuit(home.netlist(), home.spec), home.spec)}
+            "unverified": list(dict.fromkeys(unsure))}
 
 
 def dismiss(project: str, finding_id: str, reason: str = "") -> dict:
@@ -318,12 +344,13 @@ def review(project: str, findings: list[dict] | None = None) -> dict:
 
 
 def sign_off(project: str, without_review: bool = False) -> dict:
-    """Run every check and sign the design when no error stands and an independent review covers this exact design.
-    without_review signs on the automated checks alone. Any later change to the design files undoes the signature."""
+    """Run every check, simulation included, and sign the design when no error stands and an independent review covers
+    this exact design. without_review signs on the automated checks alone. Any later change to the design files undoes
+    the signature."""
     home = Project(project)
     if not home.pcb.exists():
         raise FileNotFoundError(f"{home.pcb} does not exist; there is no board to sign")
-    result = check(project)
+    result = check(project, only=["release"])
     errors = [f for f in result["findings"] if f["severity"] == "error"]
     design = design_hash(home)
     if not without_review and home.spec.get("review", {}).get("design") != design:

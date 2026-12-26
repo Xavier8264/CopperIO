@@ -1,5 +1,5 @@
 [
- {"chip": "RP2040|RP235", "pin": "USB_D[PM]", "need": "resistor", "ohms": [20, 33], "severity": "warning", "why": "needs 27 ohm in series, close to the chip", "source": "https://datasheets.raspberrypi.com/rp2040/hardware-design-with-rp2040.pdf"},
+ {"chip": "RP2040|RP235", "pin": "USB_D[PM]", "need": "resistor", "ohms": [20, 33], "unless_unused": true, "severity": "warning", "why": "needs 27 ohm in series, close to the chip", "source": "https://datasheets.raspberrypi.com/rp2040/hardware-design-with-rp2040.pdf"},
  {"chip": "RP2040", "pin": "TESTEN", "need": "ground", "severity": "error", "why": "is a factory test pin and must be tied to ground", "source": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf"},
  {"chip": "RP2040", "pin": "VREG_V(IN|OUT)", "need": "capacitor", "least": 9e-7, "severity": "warning", "why": "needs 1 uF close to the pin", "source": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf"},
  {"chip": "ESP32|ESP8685", "pin": "EN|CHIP_PU|CHIP_EN", "need": "driven", "severity": "error", "why": "must not float", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines"},
@@ -9,10 +9,15 @@
  {"chip": "STM32", "pin": "NRST", "need": "capacitor", "least": 9e-9, "severity": "warning", "why": "needs 100 nF to ground against parasitic resets", "source": "the datasheet's recommended NRST pin protection"},
  {"chip": "STM32", "pin": "BOOT0", "need": "driven", "severity": "error", "why": "must not float; the chip may not start its program", "source": "https://www.st.com/resource/en/application_note/an4488-getting-started-with-stm32f4xxxx-mcu-hardware-development-stmicroelectronics.pdf"},
  {"chip": "STM32F(405|407|415|417|427|429|437|439)", "pin": "VCAP_?[12]", "need": "capacitor", "least": 2e-6, "severity": "error", "why": "needs 2.2 uF; the core regulator is unstable without it", "source": "the datasheet's VCAP_1/VCAP_2 external capacitor section"},
- {"chip": "ATMEGA|ATTINY", "pin": "~\\{RESET\\}.*", "need": "pullup", "severity": "info", "why": "has only a weak internal pull-up; add 4.7k to 10k in noisy surroundings", "source": "https://ww1.microchip.com/downloads/en/AppNotes/AN2519-AVR-Microcontroller-Hardware-Design-Considerations-00002519B.pdf"},
+ {"chip": "ATMEGA|ATTINY", "pin": "~\\{RESET\\}.*", "need": "pullup", "severity": "warning", "why": "has only a weak internal pull-up; add 4.7k to 10k", "source": "https://ww1.microchip.com/downloads/en/AppNotes/AN2519-AVR-Microcontroller-Hardware-Design-Considerations-00002519B.pdf"},
  {"chip": "CH340", "pin": "V3", "need": "capacitor", "least": 9e-8, "severity": "warning", "why": "needs 100 nF to ground", "source": "https://www.wch-ic.com/downloads/CH340DS1_PDF.html"},
  {"chip": "ESP32-C3", "pin": "(GP)?IO18(/.*)?", "role": "D-", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32c3/schematic-checklist.html"},
  {"chip": "ESP32-C3", "pin": "(GP)?IO19(/.*)?", "role": "D+", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32c3/schematic-checklist.html"},
  {"chip": "ESP32-S3", "pin": "(GP)?IO19(/.*)?", "role": "D-", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/esp-hardware-design-guidelines-en-master-esp32s3.pdf"},
- {"chip": "ESP32-S3", "pin": "(GP)?IO20(/.*)?", "role": "D+", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/esp-hardware-design-guidelines-en-master-esp32s3.pdf"}
+ {"chip": "ESP32-S3", "pin": "(GP)?IO20(/.*)?", "role": "D+", "source": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/esp-hardware-design-guidelines-en-master-esp32s3.pdf"},
+ {"chip": "ATMEGA(48|88|168|328)", "pin": "PB3(/.*)?", "role": "MOSI", "source": "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf"},
+ {"chip": "ATMEGA(48|88|168|328)", "pin": "PB4(/.*)?", "role": "MISO", "source": "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf"},
+ {"chip": "ATMEGA(48|88|168|328)", "pin": "PB5(/.*)?", "role": "SCK", "source": "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf"},
+ {"chip": "ATMEGA(48|88|168|328)", "pin": "PC4(/.*)?", "role": "SDA", "source": "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf"},
+ {"chip": "ATMEGA(48|88|168|328)", "pin": "PC5(/.*)?", "role": "SCL", "source": "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf"}
 ]

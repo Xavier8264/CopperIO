@@ -104,6 +104,25 @@ def pair_reference(b):
                           fix="Keep a solid ground pour under the whole pair")
 
 
+def detours(b):
+    """Signals of a few pads whose tracks run far longer than the shortest tree between the pads."""
+    poured = {z.GetNetname() for z in b.board.Zones()}
+    spots = {}
+    for pad in b.board.GetPads():
+        spots.setdefault(pad.GetNetname(), []).append(pad.GetPosition())
+    for net in b.tracks.keys() - poured - {""}:
+        joined, waiting, least = spots.get(net, [])[:1], spots.get(net, [])[1:7], 0
+        while waiting:
+            gap, nearest = min(((distance(a, z), z) for a in joined for z in waiting), key=lambda pair: pair[0])
+            least += gap
+            joined.append(nearest)
+            waiting.remove(nearest)
+        length = sum(t.GetLength() for t in b.tracks[net]) / MM
+        if 2 <= len(spots.get(net, ())) <= 7 and length > 3 * least and length - least > 20:
+            yield finding("warning", "track_detour", f"{net} has {length:.0f} mm of track between pads {least:.0f} mm "
+                          "apart", nets=[net], fix="Route it again, more directly")
+
+
 def usb_at_edge(b):
     edge = outline(b.board)
     for ref, footprint in b.footprints.items():
@@ -143,7 +162,7 @@ def stale_pours(design, board, fresh):
                           layer=board.GetLayerName(zone.GetFirstLayer()), fix="Fill all zones and check again")
 
 
-RULES = [far_parts, thermal_vias, pair_skew, pair_reference, usb_at_edge, fiducials]
+RULES = [far_parts, thermal_vias, pair_skew, pair_reference, detours, usb_at_edge, fiducials]
 
 
 def inspect(design, board, fresh):
