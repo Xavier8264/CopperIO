@@ -2,7 +2,6 @@
 import shutil
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -84,8 +83,8 @@ def table(rows):
 
 def main():
     jobs = [(name, change) for name, faults in SETS.items() for change in ("layout", "schematic", *range(len(faults)))]
-    with ProcessPoolExecutor(4, get_context("spawn"), max_tasks_per_child=9) as pool:
-        found = dict(zip(jobs, pool.map(examine, jobs), strict=True))
+    with get_context("spawn").Pool(4, maxtasksperchild=9) as pool:
+        found = dict(zip(jobs, pool.map(examine, jobs, chunksize=1), strict=True))
     rows = {name: list(score(faults, {s: found[name, s] for s in ("layout", "schematic")},
                              [found[name, i] for i in range(len(faults))])) for name, faults in SETS.items()}
     score_of = {name: (sum(bool(r[1]) for r in rows[name]), len(rows[name]), sum(r[2] for r in rows[name]))
