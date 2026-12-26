@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from copperio import fab
+from copperio import fab, parts
 from copperio.kicad import FABS, Project, fill_zones, outline, pcbnew, run
 from copperio.parts import footprint
 
@@ -132,6 +132,27 @@ def test_jlcpcb_turns_parts_to_its_own_drawing(project, monkeypatch):
     drawings["R1"] = []
     found, unsure = fab.placements(project, board, "jlcpcb")
     assert found[1][4] == 0 and [text.split(": ")[1] for text in unsure] == ["R1", "D1"]
+
+
+def test_jlcpcb_diode_goes_by_polarity_not_number(project, monkeypatch):
+    """KiCad's pad 1 is the cathode; this library drawing numbers the anode 1."""
+    board = project.load()
+    pads = list(board.FindFootprintByReference("D1").Pads())
+    for pad, pole in zip(pads, "KA"):
+        pad.SetPinFunction(pole)
+    drawn = [complex(p.GetPosition().x, -p.GetPosition().y) / 1e6 for p in footprint("LED_SMD:LED_0603_1608Metric").Pads()]
+    monkeypatch.setattr(Project, "netlist", lambda home: {"D1": {"fields": {"LCSC": "C2286"}}})
+    monkeypatch.setattr(fab, "library_pads", lambda code: [(["2", "K"], drawn[0]), (["1", "A"], drawn[1])])
+    found, _ = fab.placements(project, board, "jlcpcb")
+    assert dict((row[0], row[4]) for row in found)["D1"] == 90
+
+
+def test_library_names_the_poles_of_a_diode(monkeypatch):
+    pin = lambda number, name: f"P~show~0~{number}^^0^^M^^1~0~0~0~{name}^^1~0~0~0~{number}^^0^^0"
+    drawn = {"head": {"x": 0, "y": 0}, "shape": ["PAD~RECT~-3~0~1~1~1~~2", "PAD~RECT~3~0~1~1~1~~1"]}
+    monkeypatch.setattr(parts, "fetch", lambda url: {"result": {
+        "dataStr": {"shape": [pin(1, "+"), pin(2, "-")]}, "packageDetail": {"dataStr": drawn}}})
+    assert [names for names, _ in parts.library_pads("C1")] == [["2", "K"], ["1", "A"]]
 
 
 def test_open_connection_makes_a_draft(project):

@@ -37,7 +37,8 @@ def jlc(query, limit):
 
 
 def library_pads(code):
-    """Pads of an LCSC part as JLCPCB's own library draws it: (names, position in mm from its origin, y up).
+    """Pads of an LCSC part as JLCPCB's own library draws it: (names, position in mm from its origin, y up). A diode's
+    pads are also named A and K, because makers number them either way round.
     Empty when the library has no drawing or cannot be reached."""
     try:
         found = fetch(LIBRARY.format(code)).get("result")
@@ -48,7 +49,10 @@ def library_pads(code):
     drawn = found["packageDetail"]["dataStr"]
     corner = complex(float(drawn["head"]["x"]), float(drawn["head"]["y"]))
     pads = [shape.split("~") for shape in drawn["shape"] if shape.startswith("PAD~")]
-    return [(re.findall(r"[A-Z]\d+", pad[8]) or [pad[8]],
+    pins = [[text.split("~") for text in shape.split("^^")] for shape in found["dataStr"]["shape"] if shape.startswith("P~")]
+    poles = {pin[4][4]: {"+": "A", "-": "K"}.get(pin[3][4], pin[3][4]) for pin in pins}
+    poles = poles if {*poles.values()} == {"A", "K"} else {}
+    return [([*(re.findall(r"[A-Z]\d+", pad[8]) or [pad[8]]), *({poles.get(pad[8])} - {None})],
              ((complex(float(pad[2]), float(pad[3])) - corner) * 0.254).conjugate()) for pad in pads]
 
 
