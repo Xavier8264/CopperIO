@@ -223,7 +223,7 @@ def test_operating_point_that_does_not_converge_is_reached_in_time():
     """A 12 V buck to 4.96 V behind a reverse-polarity FET, cut down from a board whose rails all read 0 V."""
     lines = """
 Vss ss 0 dc 1 pwl(0 0 1m 1)
-.options savecurrents rshunt=1e10 itl1=500
+.options savecurrents rshunt=1e10 itl1=500 method=gear
 R9 n11 n9 0.05
 B11 x11 0 V=(0.5+0.5*tanh(20*(v(n10)-1)))*(max(v(n10),0)*0.5*(1+tanh(1000*(4.96*v(ss)-v(n11)))))
 V10s x11 n9 0
