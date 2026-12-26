@@ -403,7 +403,7 @@ class Circuit:
             self.lines.append(f".model {model} {kind}(vto={sign * threshold} kp={1 / (ohms * (gate - threshold)):.5g})")
             name = f"M{len(self.lines)}"
             pins = " ".join(self.nodes[net] for net in (a, control, c, c))
-            self.lines.append(f"{name} {pins} {model} w=1 l=1")
+            self.lines.append(f"{name} {pins} {model} w=1 l=1 off")
             self.flow(ref, a, c, f"i(@{name}[id])")
         self.driven |= {a, c}
 
