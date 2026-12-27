@@ -16,8 +16,7 @@ except ModuleNotFoundError:
 MM = 1_000_000
 MAJOR = pcbnew.GetMajorMinorVersion().split(".")[0]
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
-
-
+FABS = json.loads((Path(__file__).parent / "fabs.json").read_text(encoding="utf-8"))
 FIELDS = {"MPN": ("mpn", "manufacturer part", "manufacturer part number", "manufacturer part #", "manufacturer_part_number",
                   "mfr part #", "mfr. part #", "mfg part #", "mfr part number", "part number", "partnumber"),
           "LCSC": ("lcsc", "lcsc part", "lcsc part #", "lcsc part number", "jlcpcb part #", "supplier part"),
@@ -55,9 +54,6 @@ def children(node, key):
 
 def child(node, key, default=None):
     return next(iter(children(node, key)), default)
-
-
-FABS = json.loads((Path(__file__).parent / "fabs.json").read_text(encoding="utf-8"))
 
 
 @cache
@@ -193,6 +189,30 @@ def number(text):
 
 def size_mm(box):
     return [round(box.GetWidth() / MM, 2), round(box.GetHeight() / MM, 2)]
+
+
+def rectangles(boxes):
+    """A polygon set of (x0, y0, x1, y1) boxes in nm."""
+    poly = pcbnew.SHAPE_POLY_SET()
+    for x0, y0, x1, y1 in boxes:
+        poly.NewOutline()
+        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            poly.Append(round(x), round(y))
+    poly.Simplify()
+    return poly
+
+
+def add_shape(board, kind, layer, *spots, width=MM // 10):
+    shape = pcbnew.PCB_SHAPE(board, kind)
+    shape.SetLayer(layer)
+    shape.SetWidth(width)
+    if kind == pcbnew.SHAPE_T_ARC:
+        shape.SetArcGeometry(*spots)
+    else:
+        shape.SetStart(spots[0])
+        shape.SetEnd(spots[1])
+    board.Add(shape)
+    return shape
 
 
 def net_count(board):

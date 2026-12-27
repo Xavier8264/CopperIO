@@ -8,16 +8,10 @@ import pytest
 
 from copperio import checks, steps
 from copperio.improve import improve, places
-from copperio.kicad import MM, Project, origin, pcbnew, point, run
-from copperio.layout import place
-from copperio.pairs import offset
-from copperio.placer import _spread
-from copperio.router import route
-
-
 from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
 from copperio.layout import lift_copper, place
 from copperio.pairs import offset
+from copperio.placer import _spread
 from copperio.router import Router, route, thermal_vias
 from copperio.schematic import schematic
 from copperio.server import run_tool

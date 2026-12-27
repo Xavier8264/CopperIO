@@ -33,7 +33,7 @@ class Layout:
 
 def far_parts(b):
     c = b.design
-    for ref in filter(lambda r: c.kind(r) == "U", c.parts):
+    for ref in c.of("U"):
         for net in {p["net"] for p in c.parts[ref]["pins"].values() if p["type"] == "power_in"}:
             mm, pad = b.gap(ref, net, c.capacitors(net)) if not is_ground(net) else (0, None)
             if mm > 5:
@@ -180,7 +180,7 @@ def fiducials(b):
                       "fiducials", fine, fix="Add three 1 mm fiducials for machine assembly")
 
 
-def stale_pours(design, board, fresh):
+def stale_pours(board, fresh):
     fill_zones(fresh)
     after = {z.m_Uuid.AsString(): z for z in fresh.Zones()}
     for zone in board.Zones():
@@ -199,4 +199,4 @@ RULES = [far_parts, thermal_vias, pair_skew, pair_reference, detours, usb_at_edg
 
 def inspect(design, board, fresh):
     layout = Layout(design, board)
-    return [f for rule in RULES for f in rule(layout)] + list(stale_pours(design, board, fresh))
+    return [f for rule in RULES for f in rule(layout)] + list(stale_pours(board, fresh))

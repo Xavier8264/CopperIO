@@ -151,8 +151,9 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
     """Run the circuit in SPICE: every rail against its plan, a cold start, and each fault with a fix.
     Answer the numbers under missing (their keys are spec keys) and run again; until then the value under used stands in.
     load: typical, or full, which also turns on the transistors and LEDs that chips drive.
-    test: start-up (supplies rise in 1 ms; a rail still moving gets ten times as long), sweep (the first source from sweep[0] to sweep[1] volts) or response (gain
-    from the first source, 1 Hz to 10 MHz). nets are the nets to trace, saved whole to output/scope.csv.
+    test: start-up (supplies rise in 1 ms; a rail still moving gets ten times as long), sweep (the first source from
+    sweep[0] to sweep[1] volts) or response (gain from the first source, 1 Hz to 10 MHz). nets are the nets to trace,
+    saved whole to output/scope.csv.
     changes are spec keys to try without saving; a finding's try can be passed back as is. Chip outputs stay idle
     unless pins states them. The netlist is saved to output/circuit.cir."""
     circuit = Circuit(project, load, changes)

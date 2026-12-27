@@ -200,7 +200,8 @@ def simulate_copper(project: str, load: str = "typical", nets: list[str] | None 
         if drop > allowed or plan and not is_ground(name) and reaches < min(map(abs, plan)) <= abs(last(op, name)):
             low = plan and reaches < min(map(abs, plan))
             faults.append(finding("error" if low else "warning", "voltage_drop",
-                                  f"{name} loses {drop * 1e3:.3g} mV on the way to {ref}" + (f", leaving {reaches:.3g} V" if plan else ""), [ref], [name],
+                                  f"{name} loses {drop * 1e3:.3g} mV on the way to {ref}" + (
+                                      f", leaving {reaches:.3g} V" if plan else ""), [ref], [name],
                                   fix="Widen or shorten the path, add vias where it changes layer, or pour the net."))
         worst = {}
         for run in (r for r in net.runs if r["amps"] > 1e-3):

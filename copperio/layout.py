@@ -5,8 +5,8 @@ import math
 
 import numpy as np
 
-from .kicad import (FABS, MM, Project, distance, fill_zones, frame, is_ground, library_table, nets_of, origin, outline,
-                    pcbnew, pins_named, point, polygons)
+from .kicad import (FABS, MM, Project, add_shape, distance, fill_zones, frame, is_ground, library_table, nets_of, origin,
+                    outline, pcbnew, pins_named, point, polygons, size_mm)
 from .parts import footprint
 from .placer import anneal
 from .raster import Grid
@@ -38,18 +38,6 @@ def project_file(home, widths):
             classes.append(copy.deepcopy(base) | {"name": name, "track_width": width, "priority": len(classes)})
         patterns[:] = [p for p in patterns if p["pattern"] != net] + [{"netclass": name, "pattern": net}]
     home.pro.write_text(json.dumps(data, indent=2), encoding="utf-8")
-
-
-def add_shape(board, kind, layer, *spots, width=0.1):
-    shape = pcbnew.PCB_SHAPE(board, kind)
-    shape.SetLayer(layer)
-    shape.SetWidth(int(width * MM))
-    if kind == pcbnew.SHAPE_T_ARC:
-        shape.SetArcGeometry(*spots)
-    else:
-        shape.SetStart(spots[0])
-        shape.SetEnd(spots[1])
-    board.Add(shape)
 
 
 def draw_outline(board, spec):
@@ -162,7 +150,8 @@ def default_pours(board, parts):
 
 
 def sync(home, board):
-    """Bring the board's parts and nets in line with the schematic. Returns the netlist, references added, and those with a pad on a new net."""
+    """Bring the board's parts and nets in line with the schematic. Returns the netlist, references added, and those
+    with a pad on a new net."""
     parts = home.netlist()
     present = {f.GetReference(): f for f in board.GetFootprints()}
     for ref, shape in present.items():
@@ -318,18 +307,13 @@ def seat(board, shape, edge, rotation):
     line = next((d.GetStart() for d in shape.GraphicalItems() if d.GetLayer() == pcbnew.Dwgs_User and
                  hasattr(d, "GetStart") and d.GetShape() == pcbnew.SHAPE_T_SEGMENT), None)
     gap = int(0.3 * MM)
-    x, y = home.x, home.y
-    if edge in ("left", "right"):
-        inner = min(p.GetLeft() for p in pads) - gap if edge == "left" else max(p.GetRight() for p in pads) + gap
-        face = line.x if line else body.GetLeft() if edge == "left" else body.GetRight()
-        face = min(face, inner) if edge == "left" else max(face, inner)
-        x += (limits.GetLeft() if edge == "left" else limits.GetRight()) - face
-        return pcbnew.VECTOR2I(x, y), 2
-    inner = min(p.GetTop() for p in pads) - gap if edge == "top" else max(p.GetBottom() for p in pads) + gap
-    face = line.y if line else body.GetTop() if edge == "top" else body.GetBottom()
-    face = min(face, inner) if edge == "top" else max(face, inner)
-    y += (limits.GetTop() if edge == "top" else limits.GetBottom()) - face
-    return pcbnew.VECTOR2I(x, y), 1
+    side = getattr(pcbnew.BOX2I, f"Get{edge.capitalize()}")
+    outer, way = (min, -1) if edge in ("left", "top") else (max, 1)
+    axis = edge in ("top", "bottom")
+    face = outer((line.x, line.y)[axis] if line else side(body), outer(map(side, pads)) + way * gap)
+    spot = [home.x, home.y]
+    spot[axis] += side(limits) - face
+    return pcbnew.VECTOR2I(*spot), 1 if axis else 2
 
 
 def overlaps(board):
@@ -410,7 +394,7 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
             goals = [p for p in shapes[target].Pads() if p.GetNumber() in pins_named(netlist[target]["pins"], pin)]
             gaps = [distance(p.GetPosition(), g.GetPosition()) for p in shapes[ref].Pads() for g in goals]
             near[ref] = f"{min(gaps):.1f} mm from {target}.{pin}" if gaps else f"{target} has no pad {pin}"
-    return {"file": str(home.pcb), "size": [round(limits.GetWidth() / MM, 2), round(limits.GetHeight() / MM, 2)],
+    return {"file": str(home.pcb), "size": size_mm(limits),
             "layers": pcb.GetCopperLayerCount(),
             "parts": {r: [round((f.GetPosition().x - left) / MM, 2), round((f.GetPosition().y - top) / MM, 2),
                           round(f.GetOrientationDegrees()) % 360, "back" if f.IsFlipped() else "front"]

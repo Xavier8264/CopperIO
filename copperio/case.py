@@ -8,7 +8,7 @@ import numpy as np
 from scipy.spatial import ConvexHull
 
 from . import mesh
-from .kicad import MM, Project, finding, origin, outline, pcbnew, polygons, run
+from .kicad import MM, Project, finding, origin, outline, pcbnew, polygons, rectangles, run
 
 DEFAULTS = {"style": "shell", "process": "fdm", "shape": "outline", "wall": 2, "floor": 2, "gap": 0.5, "corner": 1.5,
             "below": None, "above": None, "clearance": 0.4, "mounts": None, "screw": None, "openings": {},
@@ -80,17 +80,6 @@ def less(poly, other):
     left = pcbnew.SHAPE_POLY_SET(poly)
     left.BooleanSubtract(other)
     return left
-
-
-def rectangles(boxes):
-    """A polygon set of (x0, y0, x1, y1) boxes in nm."""
-    poly = pcbnew.SHAPE_POLY_SET()
-    for x0, y0, x1, y1 in boxes:
-        poly.NewOutline()
-        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-            poly.Append(round(x), round(y))
-    poly.Simplify()
-    return poly
 
 
 def solid_of(shape):
@@ -474,8 +463,7 @@ class Case:
         area = grow(self.cavity, -3)
         box = area.BBox()
         keep = [self.sheet(self.rod(x, y, 0, 1, SCREWS[d][0] + 5).bounding_box()) for _, x, y, d in self.mounts]
-        for tool in self.tools:
-            keep.append(self.sheet(tool.bounding_box()))
+        keep += [self.sheet(tool.bounding_box()) for tool in self.tools]
         if keep:
             area = less(area, grow(rectangles(keep), 1.5))
         slots = rectangles([(x, box.GetTop(), x + 1.6 * MM, box.GetBottom())

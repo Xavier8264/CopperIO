@@ -3,16 +3,11 @@ import re
 from uuid import NAMESPACE_URL, uuid5
 
 from .kicad import Project, Quoted, children, dump, is_ground, library_table, pins_named
-from .parts import full_footprint, pins, symbol
+from .parts import effects, full_footprint, pins, symbol
 
 GRID = 2.54
 CHAR = 1.1
 FIELDS = {"lcsc": "LCSC", "mpn": "MPN", "datasheet": "Datasheet", "near": "Near", "block": "Block"}
-
-
-def effects(size=1.27, hide=False, justify=None):
-    return ["effects", ["font", ["size", size, size]], *([["justify", justify]] if justify else []),
-            *([["hide", "yes"]] if hide else [])]
 
 
 def snap(value):

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .boardrules import RULES, Layout, fiducials
 from .circuit import Circuit
-from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin, pcbnew
+from .kicad import FABS, MM, Project, board_netlist, distance, is_ground, origin
 from .layout import arrange, courtyard, lift_copper, overlaps, tidy_labels
 from .router import drc, finish, is_pad, is_via, lay, open_nets, pitch_for, prune, route
 from .steps import standing
@@ -113,9 +113,9 @@ def attempt(home, dice, keep, design, seconds):
                                                  for ref, gap in gaps.items()):
             return None
         lift_copper(board, near, [])
+    pads = list(board.GetPads())
     fixed = {t.m_Uuid.AsString() for t in board.GetTracks() if t.IsLocked() or coupled(board, t.GetNetCode())
-             or is_via(t) and any(p.GetNetCode() == t.GetNetCode() and p.HitTest(t.GetPosition()) for p in router.fixed
-                                  if is_pad(p))}
+             or is_via(t) and any(p.GetNetCode() == t.GetNetCode() and p.HitTest(t.GetPosition()) for p in pads)}
     close = [t for t in board.GetTracks() if t.HitTest(spot, int(reach * MM))]
     crowd = {t.GetNetCode() for t in close if not router.nets[t.GetNetCode()].poured} | {worst}
     around = {t.m_Uuid.AsString() for t in close}
