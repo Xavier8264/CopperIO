@@ -202,6 +202,11 @@ def _(board):
     shift(board.FindFootprintByReference("J1"), 12, 0)
 
 
+@copper("USB connector 1 mm too far from the board edge", "connector_inside", "J1")
+def _(board):
+    shift(board.FindFootprintByReference("J1"), 1, 0)
+
+
 @copper("Ground removed under the USB pair", "pair_without_ground", "USB_D+ USB_D-")
 def _(board):
     for zone in list(board.Zones()):

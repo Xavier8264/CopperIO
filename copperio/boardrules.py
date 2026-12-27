@@ -3,10 +3,13 @@ import math
 import re
 
 from .kicad import MM, distance, fill_zones, finding, is_ground, origin, outline, pcbnew
+from .layout import SIDES, between, body, corners, edge_spot
 
 PAIR = re.compile(r"(.*?(?:D|DP|DM|TX|RX|CLK|LVDS|DATA|DA|CK|USB)\w*?)(\+|-|_?P|_?N|_?M)$", re.I)
 FAST = re.compile(r"USB|D[+-]$|D[PM]$|D_[PN]$|HDMI|TMDS|PCIE|ETH|LVDS|MIPI|[DC]SI|SGMII", re.I)
 SKEW = 1.27  # 50 mil within a USB 2.0 pair, TI SPRAAR7J
+STIFF = re.compile("USB|HDMI", re.I)  # a board edge in front of these sockets stops the plug
+UPRIGHT = re.compile("Vertical|PinHeader|PinSocket", re.I)
 
 
 class Layout:
@@ -124,18 +127,51 @@ def detours(b):
                           "apart", nets=[net], fix="Route it again, more directly")
 
 
-def usb_at_edge(b):
-    edge = outline(b.board)
+def edge_connectors(b, stated):
+    """(ref, footprint, how far its body and the edge its drawing wants lie inside the board in mm) of each connector
+    within 5 mm of the edge, and of every USB or HDMI socket. The wanted edge is None when no drawing states it."""
+    board = outline(b.board)
+    deep = lambda spot: board.Outline(0).Distance(spot, True) / MM * (1 if board.Contains(spot) else -1)
+
+    def reach(footprint, side):
+        """The middle one of three points, as a socket may sit in a notch or beside a corner."""
+        ends = corners(footprint, side)
+        return sorted(map(deep, (*ends, between(*ends))), key=abs)[1]
+
     for ref, footprint in b.footprints.items():
-        if b.design.kind(ref) != "J" or "USB" not in footprint.GetFPIDAsString().upper():
+        name = footprint.GetFPIDAsString()
+        if b.design.kind(ref) != "J" or UPRIGHT.search(name) or len({p.GetNumber() for p in footprint.Pads()}) < 2:
             continue
-        box = footprint.GetBoundingBox(False)
-        corners = [pcbnew.VECTOR2I(x, y) for x in (box.GetLeft(), box.GetRight())
-                   for y in (box.GetTop(), box.GetBottom())]
-        inside = min(edge.Outline(0).Distance(spot, True) / MM if edge.Contains(spot) else 0 for spot in corners)
-        if inside > 1.5:
-            yield finding("warning", "connector_inside", f"USB connector {ref} sits {inside:.1f} mm inside the board "
-                          "edge, so a plug may not fit", [ref], at=b.at(footprint.GetPosition()))
+        side = min(SIDES, key=lambda s: abs(reach(footprint, s)))
+        inside, spot = reach(footprint, side), edge_spot(footprint, side, stated.get(ref))
+        if abs(inside) < 5 or STIFF.search(name):
+            yield ref, footprint, inside, spot and deep(spot)
+
+
+def at_edge(b, stated):
+    for ref, footprint, inside, wanted in edge_connectors(b, stated):
+        stiff, at = STIFF.search(footprint.GetFPIDAsString()), b.at(footprint.GetPosition())
+        if wanted is None and stiff and body(footprint) and inside > 0.3:
+            yield finding("error", "connector_inside", f"The body of {ref} ends {inside:.2f} mm inside the board edge, "
+                          "so a plug may not go in all the way", [ref], at=at,
+                          fix="Move it out to the edge in its maker's drawing, and put that in the spec's edges")
+        elif wanted is not None and abs(wanted) > 0.3:
+            yield finding("error" if stiff and wanted > 0 else "warning",
+                          "connector_inside" if wanted > 0 else "connector_outside",
+                          f"{ref} sits {abs(wanted):.2f} mm too far {'in' if wanted > 0 else 'out'}: its drawing puts "
+                          "the board edge elsewhere", [ref], at=at)
+
+
+def unplaced(b, stated):
+    """Edge connectors whose place nothing confirms, with what to compare with the maker's drawing."""
+    board = outline(b.board)
+    gap = lambda pad: board.Outline(0).Distance(pad.GetPosition(), True) / MM
+    for ref, footprint, _, wanted in edge_connectors(b, stated):
+        if wanted is None:
+            pads = [p for p in footprint.Pads() if not p.GetNumber()] or list(footprint.Pads())
+            pad = min(pads, key=gap)
+            yield (f"{ref} ({f'pad {pad.GetNumber()}' if pad.GetNumber() else 'locating holes'} "
+                   f"{gap(pad):.2f} mm from the edge)")
 
 
 def facing_inwards(b):
@@ -193,10 +229,13 @@ def stale_pours(board, fresh):
                           layer=board.GetLayerName(zone.GetFirstLayer()), fix="Fill all zones and check again")
 
 
-RULES = [far_parts, thermal_vias, pair_skew, pair_reference, detours, usb_at_edge, facing_inwards,
+RULES = [far_parts, thermal_vias, pair_skew, pair_reference, detours, facing_inwards,
          under_crystals, fiducials]
 
 
-def inspect(design, board, fresh):
+def inspect(design, board, fresh, stated, unsure):
     layout = Layout(design, board)
-    return [f for rule in RULES for f in rule(layout)] + list(stale_pours(board, fresh))
+    if loose := list(unplaced(layout, stated)):
+        unsure.append("No drawing says where the board edge belongs at these connectors; compare with the maker's and "
+                      f"add it to the spec's edges: {', '.join(loose)}")
+    return [f for rule in RULES for f in rule(layout)] + [*at_edge(layout, stated), *stale_pours(board, fresh)]

@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 
 from copperio import checks, circuit
-from copperio.kicad import MAJOR, MM, Project, pcbnew
+from copperio.kicad import MAJOR, MM, Project, origin, pcbnew
+from copperio.layout import place
+from copperio.schematic import schematic
 from copperio.spec import spec
 
 BOARD = Path(__file__).parent.parent / "benchmark/board"
@@ -219,3 +221,32 @@ def test_order_number_must_match_the_part(board, monkeypatch, line, wrong):
     row = {"refs": ["C4"], "value": "100nF", "lcsc": "C1525", "mpn": "X"} | line
     monkeypatch.setattr(checks, "bom", lambda path: {"lines": [row], "problems": []})
     assert len(list(checks.supply_chain(board))) == wrong
+
+
+@pytest.mark.parametrize("move,code", [(0, None), (0.5, "connector_inside"), (-0.5, "connector_outside")])
+def test_usb_socket_sits_where_its_drawing_wants_the_edge(board, move, code):
+    layout = board.load()
+    layout.FindFootprintByReference("J1").Move(pcbnew.VECTOR2I(int(move * MM), 0))
+    board.save(layout)
+    found = [f["code"] for f in checks.check(str(board.dir), only=["layout"])["findings"] if "J1" in f.get("refs", ())]
+    assert [c for c in found if c.startswith("connector")] == ([code] if code else [])
+
+
+def test_socket_without_an_edge_in_its_footprint(tmp_path):
+    """CopperIO once put this one 1 mm too far in. HRO's drawing has the edge 5.79 mm from the locating holes."""
+    project = str(tmp_path / "x.kicad_pro")
+    parts = {"J1": {"symbol": "Connector:USB_C_Receptacle_USB2.0_16P", "value": "USB",
+                    "footprint": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12"}}
+    schematic(project, parts, {"GND": ["J1.GND"]})
+    put = lambda **options: place(project, {"size": [40, 30]}, {"J1": {"edge": "right"} | options}, effort=0.1)
+    look = lambda: checks.check(project, only=["layout"])
+    unsure = lambda: any("J1 (locating holes" in line for line in look()["unverified"])
+    placed = put()
+    assert placed["edge_unknown"] == ["J1"] and "connector_inside" not in look()["by_code"] and unsure()
+    x, y, *_ = placed["parts"]["J1"]
+    put(at=[x - 0.5, y])
+    assert next(f for f in look()["findings"] if f["code"] == "connector_inside")["severity"] == "error"
+    spec(project, {"edges": {"J1": {"pad": "", "mm": 5.79}}})
+    assert put()["edge_unknown"] == [] and "connector_inside" not in look()["by_code"] and not unsure()
+    hole = next(p for p in Project(project).load().FindFootprintByReference("J1").Pads() if not p.GetNumber())
+    assert (origin(Project(project).load())[0] + 40 * MM - hole.GetPosition().x) / MM == pytest.approx(5.79, abs=0.01)

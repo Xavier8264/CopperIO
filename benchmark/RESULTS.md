@@ -6,7 +6,7 @@
 | First held-back set, first run | **13 of 25** (KiCad alone 8) |
 | Second held-back set, now | **26 of 31** (KiCad alone 6) |
 | First held-back set, now | **25 of 25** (KiCad alone 8) |
-| Known faults | **47 of 48** (KiCad alone 19) |
+| Known faults | **48 of 49** (KiCad alone 19) |
 
 Only the two first runs say anything about a new mistake, and they say that most get past these checks. Each set was written for a board the checks had not seen, from published lists of common mistakes, and run before the checks were changed for it: at commit 4c054a6 for the first set and 7d5d42b for the second. Nine rules written for the misses of the first set caught nothing more in the second. The other lines are regression tests, because the checks were then improved with those very faults. CopperIO's authors chose all three sets. What rules miss is why a design also needs its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here.
 
@@ -120,6 +120,7 @@ Each fault is put alone into a copy of a clean board, and counts as caught only 
 | Board wired differently from the schematic | layout | caught: net_conflict | yes |
 | Decoupling capacitor far from its chip | layout | caught: decoupling_far | no |
 | USB connector facing into the board | layout | caught: connector_inside | no |
+| USB connector 1 mm too far from the board edge | layout | caught: connector_inside | no |
 | Ground removed under the USB pair | layout | caught: pair_without_ground | no |
 | USB pair 6 mm out of length | layout | caught: pair_skew | no |
 | Silkscreen text over a pad | layout | caught: silk_over_copper | yes |

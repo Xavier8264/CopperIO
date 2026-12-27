@@ -7,8 +7,9 @@ taking the assistant's word for it.
 ![RP2040 board placed and routed by CopperIO](docs/rp2040.jpg)
 
 *The board in [examples/rp2040.json](examples/rp2040.json): 40 parts on two layers, placed and routed by CopperIO, with
-no errors in KiCad's design rule check or CopperIO's own. `check` still warns about its USB pair (uneven lengths, gaps in
-the ground below) and about silkscreen close to pads. It has not been built.*
+no errors in KiCad's design rule check. `check` still warns about its USB pair (uneven lengths, gaps in the ground
+below) and about silkscreen close to pads. The board predates the check of sockets against the board edge: its USB
+socket sits 1 mm too far in, which `check` now reports as an error. It has not been built.*
 
 ## What it does
 

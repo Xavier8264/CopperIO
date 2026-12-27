@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import re
 
 import numpy as np
 
@@ -14,6 +15,7 @@ from .raster import Grid
 OWN = "copperio"
 FILL = 0.5  # the share of a copper layer that tracks can fill before routing gets hard
 TURN = {"bottom": 0, "right": 90, "top": 180, "left": 270}
+SIDES = {"left": (-1, 0), "right": (1, 0), "top": (0, -1), "bottom": (0, 1)}
 
 
 def project_file(home, widths):
@@ -294,25 +296,71 @@ def arrange(board, parts, freedom, spacing, effort, leash=math.inf, seeds=range(
             shape.SetOrientationDegrees(shape.GetOrientationDegrees() + 90 * int(best[2][i]))
 
 
-def seat(board, shape, edge, rotation):
-    """Put a connector's courtyard flush with a board edge; it can then slide along that edge."""
+def edge_line(shape):
+    """Where a footprint's own drawing puts the board edge: the line labelled so, which some draw on Fab."""
+    items = list(shape.GraphicalItems())
+    marks = [i.GetPosition() for i in items if isinstance(i, pcbnew.PCB_TEXT)
+             and re.search("(pcb|board) ?edge", i.GetText(), re.I)]
+    lines = [i for i in items if isinstance(i, pcbnew.PCB_SHAPE) and i.GetShape() == pcbnew.SHAPE_T_SEGMENT]
+    drawn = [i for i in lines if i.GetLayer() in (pcbnew.Dwgs_User, pcbnew.Cmts_User)] or [
+        i for i in lines if i.GetLayer() in (pcbnew.F_Fab, pcbnew.B_Fab) and any(i.HitTest(m, MM // 10) for m in marks)]
+    return max(drawn, key=lambda i: i.GetLength(), default=None) if marks else None
+
+
+def body(shape):
+    """The box of a part's body as drawn on Fab; None when that layer holds only marks, away from the pads' middle."""
+    boxes = [i.GetBoundingBox() for i in shape.GraphicalItems()
+             if isinstance(i, pcbnew.PCB_SHAPE) and i.GetLayer() in (pcbnew.F_Fab, pcbnew.B_Fab)]
+    for box in boxes[1:]:
+        boxes[0].Merge(box)
+    x, y = zip(*((p.GetPosition().x, p.GetPosition().y) for p in shape.Pads()))
+    middle = pcbnew.VECTOR2I((min(x) + max(x)) // 2, (min(y) + max(y)) // 2)
+    return boxes[0] if boxes and boxes[0].Contains(middle) else None
+
+
+def corners(shape, side):
+    """Both ends of one side of a part."""
+    box, (x, y) = body(shape) or shape.GetBoundingBox(False), SIDES[side]
+    ends = [(box.GetRight() if x > 0 else box.GetLeft(), v) for v in (box.GetTop(), box.GetBottom())] if x else [
+        (v, box.GetBottom() if y > 0 else box.GetTop()) for v in (box.GetLeft(), box.GetRight())]
+    return [pcbnew.VECTOR2I(*end) for end in ends]
+
+
+def between(a, z):
+    return pcbnew.VECTOR2I((a.x + z.x) // 2, (a.y + z.y) // 2)
+
+
+def edge_spot(shape, side, stated):
+    """A point where the board should end on this side of a connector, from the spec's `edges` or the footprint's
+    drawing; None when neither says."""
+    if stated:
+        x, y = SIDES[side]
+        pads = [p.GetPosition() for p in shape.Pads() if p.GetNumber() == stated["pad"]]
+        if not pads:
+            raise ValueError(f"edges: {shape.GetReference()} has no pad '{stated['pad']}'")
+        reach = max(p.x * x + p.y * y for p in pads) + round(stated["mm"] * MM)
+        spot = between(*corners(shape, side))
+        return pcbnew.VECTOR2I(x * reach if x else spot.x, y * reach if y else spot.y)
+    line = edge_line(shape)
+    return line and between(line.GetStart(), line.GetEnd())
+
+
+def seat(board, shape, edge, rotation, stated):
+    """Put a connector where its drawing wants the board edge, or else its body flush with it, and a vertical one's
+    whole outline inside. It can then slide along that edge."""
     shape.SetOrientationDegrees(TURN[edge] if rotation is None else rotation)
-    box = courtyard(shape)
-    if rotation is None and "Vertical" in shape.GetFPIDAsString() and (
-            box.GetWidth() < box.GetHeight()) == (edge in ("top", "bottom")):
+    box, vertical = courtyard(shape), "Vertical" in shape.GetFPIDAsString()
+    if rotation is None and vertical and (box.GetWidth() < box.GetHeight()) == (edge in ("top", "bottom")):
         shape.SetOrientationDegrees(TURN[edge] + 90)
     limits, home = frame(board), shape.GetPosition()
     pads = [p.GetBoundingBox() for p in shape.Pads()]
-    body = shape.GetBoundingBox(False)
-    line = next((d.GetStart() for d in shape.GraphicalItems() if d.GetLayer() == pcbnew.Dwgs_User and
-                 hasattr(d, "GetStart") and d.GetShape() == pcbnew.SHAPE_T_SEGMENT), None)
-    gap = int(0.3 * MM)
     side = getattr(pcbnew.BOX2I, f"Get{edge.capitalize()}")
     outer, way = (min, -1) if edge in ("left", "top") else (max, 1)
     axis = edge in ("top", "bottom")
-    face = outer((line.x, line.y)[axis] if line else side(body), outer(map(side, pads)) + way * gap)
+    wanted = edge_spot(shape, edge, stated)
+    end = side(shape.GetBoundingBox(False)) if vertical and not wanted else (wanted or corners(shape, edge)[0])[axis]
     spot = [home.x, home.y]
-    spot[axis] += side(limits) - face
+    spot[axis] += side(limits) - outer(end, outer(map(side, pads)) + way * int(0.3 * MM))
     return pcbnew.VECTOR2I(*spot), 1 if axis else 2
 
 
@@ -329,12 +377,14 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
     board: {"size": [w, h], "corner": radius} or {"size": [d, d], "round": true} or {"points": [[x, y], ...]}, with
     "layers": 2 to 12, "thickness", "holes": [{"x", "y", "drill", "head"}], "keepouts": [[x, y, w, h], ...].
     parts: {"J1": {"edge": "left", "rotation"?}, "U1": {"at": [x, y], "rotation", "side": "back", "lock": true}}.
-    An edge part slides along its edge with its opening outwards. New parts are placed by themselves and parts
-    already there stay, unless rearrange is true, which moves every unlocked part. widths: {"VBUS": 0.5} sets
+    An edge part slides along its edge with its opening outwards; edge_unknown lists those whose distance from the
+    edge neither the footprint nor the spec's edges states, so it is a guess. New parts are placed by themselves and
+    parts already there stay, unless rearrange is true, which moves every unlocked part. widths: {"VBUS": 0.5} sets
     required track widths. pours: {"GND": ["F.Cu", "B.Cu"], "+5V": {"In2.Cu": [[x, y], ...]}} fills whole layers or
     areas, which win where they meet; ground is poured by default. Copper reaching a moved part is taken up, so route
     again afterwards."""
     home, parts = Project(project), parts or {}
+    stated = home.spec.get("edges", {})
     project_file(home, widths or {})
     new = not home.pcb.exists()
     pcb = pcbnew.NewBoard(str(home.pcb)) if new else home.load()
@@ -365,7 +415,7 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
         if ref in added:
             shape.SetPosition(limits.Centre())
         if "edge" in wish:
-            spot, freedom[ref] = seat(pcb, shape, wish["edge"], wish.get("rotation"))
+            spot, freedom[ref] = seat(pcb, shape, wish["edge"], wish.get("rotation"), stated.get(ref))
             shape.SetPosition(spot)
         elif "rotation" in wish:
             shape.SetOrientationDegrees(wish["rotation"])
@@ -399,6 +449,8 @@ def place(project: str, board: dict | None = None, parts: dict | None = None, wi
             "parts": {r: [round((f.GetPosition().x - left) / MM, 2), round((f.GetPosition().y - top) / MM, 2),
                           round(f.GetOrientationDegrees()) % 360, "back" if f.IsFlipped() else "front"]
                       for r, f in sorted(shapes.items())},
+            "edge_unknown": [r for r, wish in parts.items()
+                             if "edge" in wish and r not in stated and not edge_line(shapes[r])],
             "overlaps": overlaps(pcb), "near": near, "open_connections": pcb.GetConnectivity().GetUnconnectedCount(False)}
 
 

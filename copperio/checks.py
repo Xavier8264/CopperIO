@@ -26,13 +26,14 @@ ON_BOARD = {"layout", "simulation"}
 PLACED = {"not_run", "courtyards_overlap", "malformed_courtyard", "pth_inside_courtyard", "npth_inside_courtyard",
           "invalid_outline", "copper_edge_clearance", "items_not_allowed", "missing_footprint", "duplicate_footprints",
           "extra_footprint", "net_conflict", "fab_size", "fab_layers", "decoupling_far", "crystal_far",
-          "connector_inside"}
+          "connector_inside", "connector_outside"}
 # IPC-2221B table 6-1: (up to volts, mm) for inner layers (B1) and for uncoated pads on outer layers (A6).
 SPACING = {"inner": [(100, 0.1), (300, 0.2), (500, 0.25)],
            "outer": [(50, 0.4), (100, 0.5), (300, 0.8), (500, 1.5)]}
 REVIEW = """Review this design as an engineer who did not draw it. Read each chip's datasheet and compare it with the \
 pins and nets here: supply range and sequencing, decoupling values, enable, reset and strapping pins, pin functions \
 and footprint pin order, logic levels, regulator feedback values, current and heat, connector pinouts and polarity, \
+how far each edge connector sits from the board edge against its maker's drawing (check's unverified gives ours), \
 and every requirement in the brief. Open the datasheets; do not answer from memory. Each finding needs its proof: the \
 datasheet's URL or file, the page and the exact words. CopperIO looks the words up, and marks a finding unverified \
 when they are not there. Earlier findings that still stand must be sent again; the rest count as fixed or withdrawn. \
@@ -243,7 +244,8 @@ def examine(home, fab, only, unsure):
                   for f in board.GetFootprints()}
         corner, layers, weight = origin(board), board.GetCopperLayerCount(), copper_weight(home)
         high = {net: volts for net in design.nets if (volts := abs(design.volts(net) or 0)) > 30}
-        jobs |= {"drc": lambda: drc(home, corner), "layout": lambda: boardrules.inspect(design, board, home.load()),
+        jobs |= {"drc": lambda: drc(home, corner), "layout": lambda: boardrules.inspect(
+                     design, board, home.load(), home.spec.get("edges", {}), unsure),
                  "fab": lambda: [*fab_size(board, limits, layers),
                                  *fab_drc(home, corner, fab, limits, layers, weight, high)],
                  "simulation": lambda: list(simulation(home, unsure))}
