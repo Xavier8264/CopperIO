@@ -5,6 +5,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -278,8 +279,9 @@ def export_factory(project: str, factory: str = "") -> dict:
         draws.append(pool.submit(interactive_bom, home.pcb, assembly))
         if home.sch.exists():
             draws.append(pool.submit(run, "sch", "export", "pdf", "-o", describe / "schematic.pdf", home.sch))
-        for draw in draws:
-            draw.result()
+        said = "".join(draw.result() or "" for draw in draws)
+    if absent := sorted(set(re.findall(r"Could not add 3D model for (\S+)\.", said))):
+        unsure.append(f"no 3D model, so missing from the STEP and GLB files: {', '.join(absent)}")
     pack(product / "kicad.zip", project_files(home), home.dir)
     draft = unfinished(home, board, describe / "design-rules.json")
     target = out / f"{home.name}-{factory}{'-DRAFT' if draft else ''}.zip"

@@ -31,6 +31,8 @@ def spec(project: str, changes: dict | None = None) -> dict:
     (to ground, "least": farads), resistor ("ohms": [low, high]) or volts ("range": [low, high]). "role" in its place,
     such as "SCK", names a function that only that pin has,
     air: {"c", "flow_m_s", "case_mm": [w, d, h]},
+    edges: {"J1": {"pad", "mm"}}: how far the maker's drawing puts the board edge from the centre of a connector's pad,
+    or of its locating holes with pad "",
     evidence: {"loads.U2.VDD": "the user" or {source: datasheet URL or file, page, quote: its exact words}}. The quote
     is looked up; what is not found stays unverified."""
     if RESERVED & (changes or {}).keys():
@@ -50,6 +52,9 @@ def spec(project: str, changes: dict | None = None) -> dict:
                 raise ValueError(f"{ref}.{rule['pin']}: need is one of " + ", ".join(
                     f"{need} with {extra}" if extra else need for need, extra in NEEDS.items()))
             rule["found"] = quoted(home, rule.get("source"), rule.get("page"), rule.get("quote"))
+    for ref, edge in (changes.get("edges") or {}).items():
+        if edge and edge.keys() != {"pad", "mm"}:
+            raise ValueError(f"edges: {ref} needs pad and mm")
     joined = {key: {k: v for k, v in (home.spec[key] | new).items() if v is not None}
               for key, new in changes.items() if isinstance(new, dict) and isinstance(home.spec.get(key), dict)}
     return record(project, changes | joined)

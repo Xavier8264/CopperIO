@@ -448,7 +448,7 @@ def unverified(c, spec):
     unrated = [r for r in c.of("C") if not rating(c.parts[r])]
     unordered = [r for r in c.parts if c.kind(r) not in ("H", "TP", "SW", "") and not any(
         c.parts[r]["fields"].get(k) for k in ("LCSC", "MPN", "Manufacturer Part Number", "Mfr. Part #"))]
-    stated = [f"{kind}.{key}" for kind in ("sources", "loads", "regulators") for key in spec.get(kind, {})]
+    stated = [f"{kind}.{key}" for kind in ("sources", "loads", "regulators", "edges") for key in spec.get(kind, {})]
     told = [key for key, claim in spec.get("evidence", {}).items() if claim == "the user"]
     unruled = [r for r in c.of("U") if not c.rules(r)]
     unquoted = [f"{ref}.{rule['pin']}" for ref, rules in c.told.items() for rule in rules if not rule.get("found")]
