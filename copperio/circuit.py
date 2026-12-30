@@ -37,7 +37,7 @@ class Circuit:
 
     def kind(self, ref):
         """R, C, L, D, Q, Y, J or U, whatever prefix the designer used."""
-        prefix = kind_of(ref, self.parts[ref])
+        prefix = kind_of(ref, self.parts.get(ref, {"symbol": ""}))
         return {"RN": "R", "FB": "L", "LED": "D", "X": "Y", "P": "J", "CN": "J", "USB": "J", "IC": "U",
                 "JP": "SW", "SB": "SW", "S": "SW"}.get(prefix, prefix)
 
