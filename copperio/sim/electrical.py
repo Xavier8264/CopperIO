@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-from ..kicad import finding, kind_of
+from ..kicad import finding, kind_of, number
 from .circuit import Circuit, clean, rail_volts
 
 RESISTOR_WATTS = {"0201": 0.05, "0402": 0.0625, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5, "2010": 0.75,
@@ -112,6 +112,9 @@ def part_faults(circuit, op):
             if across > float(rating[1]):
                 yield finding("error", "capacitor_overvoltage", f"{ref} sees {across:.3g} V and is rated {rating[1]} V",
                               [ref], ends, fix="Use a capacitor with a higher voltage rating.")
+        if kind == "F" and ends and (rated := number(part["value"])) and (amps := abs(flow(op, ref, ends[0]))) > rated:
+            yield finding("error", "fuse_opens", f"{ref} is a {part['value']} fuse and carries {amps:.3g} A", [ref], ends,
+                          fix="Use a larger fuse, if the wiring behind it can take that.")
         supplies = circuit.power_nets(part)
         if re.match(r"(U|IC)\d", ref) and ref not in circuit.done and supplies:
             top = max(last(op, net) for net in supplies)

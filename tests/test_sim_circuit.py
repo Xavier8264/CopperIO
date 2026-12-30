@@ -73,6 +73,12 @@ def test_shunt_is_a_resistor_and_unknown_parts_are_named(board):
     assert any(line.startswith("ZZ1: left out") for line in circuit.unverified())
 
 
+def test_fuse_smaller_than_the_load_opens(board):
+    fused = lambda value: {"J1": J5V, "F1": part(value, "=+5V =OUT", "Device:Fuse"), "R1": part("25", "=OUT =GND", "", "2512")}
+    assert "fuse_opens" in codes(electrical.simulate_circuit(board(fused("100mA"))))
+    assert "fuse_opens" not in codes(electrical.simulate_circuit(board(fused("500mA"))))
+
+
 def test_transient_that_stopped_early_is_not_a_result():
     vectors = {"x": np.array([0, 1e-4])}
     assert ngspice.finished("tran 0.01m 20m", vectors) is None

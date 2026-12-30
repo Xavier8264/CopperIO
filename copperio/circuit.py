@@ -13,6 +13,8 @@ VOLTAGE = re.compile(r"(?:VCC|VDD|V)?_?\+?(\d+)(?:V(\d+)|\.(\d+)V?|V)(?:A|D|_?(?
 SUPPLY = re.compile(r"\+.*|(V_?(CC|DD|BAT|IN|SYS|BUS|USB)|AVCC|AVDD|DVDD|IOVDD|USB_?VBUS)\w*")
 CROSSED = [({"SDA", "SDI"}, {"SCL", "SCK", "SCLK"}), ({"D+", "DP"}, {"D-", "DM", "DN"}), ({"CANH"}, {"CANL"}),
            ({"MISO"}, {"MOSI"})]
+STANDOFF = re.compile(r"SM(?:[ABC]J|F)(\d+(?:\.\d+)?)C?A", re.I)
+ADDRESS = re.compile(r"A\d|(AD|ADD|ADDR|SA)\d?")
 OUTPUTS = {"output", "bidirectional", "tri_state"}
 ANALOG = re.compile("AVCC|AVDD|VDDA|VCCA")
 NEEDS = {"ground": None, "driven": None, "open": None, "pullup": None, "pulldown": None, "capacitor": "least",
@@ -24,7 +26,8 @@ class Circuit:
         self.parts = {ref: part for ref, part in parts.items() if not part["dnp"]}
         self.nets = nets_of(self.parts)
         self.told = {ref: rules for ref, rules in spec.get("chips", {}).items() if ref in self.parts}
-        self.functions, self.known = {}, {}
+        self.functions = {}
+        self.known = {net: sum(plan) / 2 for net, plan in spec.get("rails", {}).items()}
         for pin, volts in spec.get("sources", {}).items():
             self.name_voltage(*pin.split(".", 1), volts.get("volts") if isinstance(volts, dict) else volts)
         for ref, outputs in spec.get("regulators", {}).items():
@@ -261,6 +264,19 @@ def i2c(c):
                           f"{rise * 1e6:.1f} us or more, and I2C allows 1 us", users, [net], fix="Use 2.2k to 10k")
 
 
+def shared_address(c):
+    """Two of the same chip on one I2C bus whose address pins are wired alike."""
+    seen = {}
+    for ref in c.of("U"):
+        pins = {p["name"].upper(): p["net"] for p in c.parts[ref]["pins"].values()}
+        straps = tuple(sorted((name, net) for name, net in pins.items() if ADDRESS.fullmatch(name)))
+        if straps and {"SDA", "SCL"} <= pins.keys():
+            first = seen.setdefault((c.chip(ref), pins["SDA"], pins["SCL"], straps), ref)
+            if first != ref:
+                yield finding("error", "i2c_same_address", f"{first} and {ref} answer to the same I2C address",
+                              [first, ref], [pins["SDA"], pins["SCL"]], fix="Wire their address pins differently")
+
+
 def usb_c(c):
     for ref, part in c.parts.items():
         cc = {p["name"]: p["net"] for p in part["pins"].values() if p["name"] in ("CC1", "CC2")}
@@ -317,6 +333,10 @@ def diodes(c):
             continue
         anode, cathode = ends
         led = "LED" in (part["symbol"] + part["value"] + part["footprint"]).upper()
+        clamp = STANDOFF.match(part["value"])
+        if clamp and is_ground(anode) and (c.volts(cathode) or 0) > float(clamp[1]):
+            yield finding("error", "clamp_too_low", f"{ref} clamps {cathode}, which runs at {c.volts(cathode):g} V, "
+                          f"and is made for up to {clamp[1]} V", [ref], ends, fix="Use one rated above the supply")
         if c.is_supply(anode) and is_ground(cathode):
             yield finding("error", "diode_short", f"{ref} conducts straight from {anode} to ground" + (
                 " with no series resistor" if led else "; it is probably reversed"), [ref], ends)
@@ -366,12 +386,16 @@ def logic_levels(c):
             continue
         chips = {n[0]: s for n in nodes if c.kind(n[0]) == "U" and (s := c.supplies(n[0]))
                  and not c.pin(n)["type"].startswith("power")}
-        rails = {c.volts(far): ref for ref, far in c.across(net, "R") if c.volts(far)}
+        pulls = [(volts, number(c.parts[ref]["value"]), ref) for ref, far in c.across(net, "R")
+                 if (volts := c.volts(far)) is not None]
+        level, puller = max(((volts, ref) for volts, _, ref in pulls), default=(0, None))
+        if all(ohms for _, ohms, _ in pulls) and pulls:
+            level = sum(volts / ohms for volts, ohms, _ in pulls) / sum(1 / ohms for _, ohms, _ in pulls)
         for low, supply in chips.items():
             top = max(supply) + 0.4
             high = [ref for ref, other in chips.items() if min(other) > top and any(
                 n[0] == ref and c.pin(n)["type"] in OUTPUTS for n in nodes)]
-            source = high[0] if high else next((ref for volts, ref in rails.items() if volts > top), None)
+            source = high[0] if high else puller if level > top else None
             if source:
                 yield finding("warning", "logic_level", f"{source} can put a higher voltage on {net} than {low}'s "
                               f"{max(supply):g} V supply", [source, low], [net],
@@ -427,7 +451,7 @@ def meets(c, ref, net, rule):
 
 
 RULES = [supply_capacitors, shared_capacitors, regulator_output, grounded_reference, supply_pins,
-         crossed_pairs, regulator_voltage, transistor_gates, i2c, usb_c, crystals,
+         crossed_pairs, regulator_voltage, transistor_gates, i2c, shared_address, usb_c, crystals,
          diodes, capacitor_stress, logic_levels, chip_rules, *signals.RULES]
 
 
