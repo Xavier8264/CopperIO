@@ -16,7 +16,9 @@ def rewire(name, touches, moves=None, parts=None, left_open=()):
         nets = current_design(project)[1]
         project.pcb.unlink()
         gone = {ref for ref, part in (parts or {}).items() if part is None}
-        joined = {net: [p for p in dict.fromkeys(nets.get(net, []) + pins) if p.split(".")[0] not in gone]
+        to = {pin: net for net, pins in (moves or {}).items() for pin in pins}
+        joined = {net: [p for p in dict.fromkeys(nets.get(net, []) + pins)
+                        if p.split(".")[0] not in gone and to.get(p, net) == net]
                   for net, pins in (moves or {}).items()}
         for net in {n for n, pins in nets.items() if set(pins) & set(left_open)}:
             joined[net] = [p for p in joined.get(net, nets[net]) if p not in left_open]

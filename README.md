@@ -49,6 +49,9 @@ A clean report means those checks passed. It does not mean the board works: look
 - [Fault benchmark](benchmark/RESULTS.md): mistakes put into working boards. Of 31 the checks had not seen, on a board they
   had not seen, CopperIO caught 7 and KiCad alone 6; of 25 on an earlier board, 13 and 8. The checks were then improved
   and now catch 51 of those 56, but a new kind of mistake will often get past them. Have every design reviewed.
+- [Torture-test board](benchmark/torture): 150 parts with voltage, current and temperature sensing, designed with CopperIO
+  so a real one can be measured against [predictions](benchmark/torture/predictions.json) made beforehand. It has not been
+  built yet. Of 42 new mistakes put into it, the checks caught 14 at first, the simulations 6 more and KiCad alone 11.
 - [False alarms](benchmark/REAL_BOARDS.md): what the checks said about boards other people published.
 - [Routing benchmark](benchmark/ROUTING.md): KiCad's demo boards with their tracks removed, routed again and improved.
 

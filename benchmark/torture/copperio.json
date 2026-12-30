@@ -1,0 +1,563 @@
+{
+ "brief": "A board that measures itself, so that what CopperIO predicts can be compared with what a real board does: three supplies with voltage, current and temperature read on the board, two switched heaters, a measured copper track, and pads for a meter.",
+ "requirements": [
+  "Runs from 12 V 2 A; USB powers the logic and carries the results",
+  "Every supply has a gap for an ammeter, a shunt with a current monitor, and a pad for a voltmeter",
+  "Temperature is read beside heater 1, beside heater 2, beside the converter and far from all of them",
+  "One heater is fed through a long thin track with a pad at each end, to measure copper resistance",
+  "Both heaters are off until the firmware turns them on",
+  "Known analog voltages: a 2.5 V reference, an amplifier with a set gain and a filtered PWM output"
+ ],
+ "assumptions": [
+  "A 12 V supply that gives 2 A or more",
+  "Room at 25 C, board flat, still air",
+  "The converter is 90 % efficient at 0.6 A",
+  "The three meter gaps are closed with jumpers when no meter is connected"
+ ],
+ "fab": "jlcpcb",
+ "sources": {
+  "J2.1": {
+   "volts": 12,
+   "amps": 2
+  },
+  "J1.VBUS": {
+   "volts": 5,
+   "amps": 0.5
+  }
+ },
+ "loads": {
+  "U1.IOVDD": {
+   "typical": 0.03,
+   "full": 0.05
+  },
+  "U2.VCC": {
+   "typical": 0.002,
+   "full": 0.025
+  },
+  "U4.VS": 0.00033,
+  "U6.VS": 0.00033,
+  "U8.VS": 0.00033,
+  "U9.V+": 0.000135,
+  "U10.V+": 0.000135,
+  "U11.VDD": 0.0003,
+  "U13.VDD": 0.00015,
+  "U14.8": 0.0002
+ },
+ "regulators": {
+  "U5": {
+   "input": "IN",
+   "output": "SW",
+   "volts": 5,
+   "max": 2,
+   "efficiency": 0.9
+  },
+  "U7": {
+   "input": "VIN",
+   "output": "VOUT",
+   "volts": 3.3,
+   "dropout": 0.4,
+   "max": 0.6
+  },
+  "U12": {
+   "input": "IN",
+   "output": "OUT",
+   "volts": 2.5,
+   "dropout": 0.05,
+   "max": 0.025
+  },
+  "U1": {
+   "input": "VREG_VIN",
+   "output": "VREG_VOUT",
+   "volts": 1.1,
+   "max": 0.1
+  }
+ },
+ "rails": {
+  "12V_RAW": [
+   11.4,
+   12.6
+  ],
+  "+12V": [
+   11.4,
+   12.6
+  ],
+  "+5V": [
+   4.75,
+   5.25
+  ],
+  "VSYS": [
+   4.0,
+   5.25
+  ],
+  "+3V3": [
+   3.135,
+   3.465
+  ],
+  "VREF": [
+   2.49,
+   2.51
+  ]
+ },
+ "closed": [
+  "JP1",
+  "JP2",
+  "JP3"
+ ],
+ "pins": {
+  "U1.GPIO8": 1.65
+ },
+ "parts": {
+  "Q1": {
+   "rds_on": 0.013
+  },
+  "Q2": {
+   "rds_on": 0.032,
+   "vgs": 4.5,
+   "vth": 1.05
+  },
+  "Q3": {
+   "rds_on": 0.032,
+   "vgs": 4.5,
+   "vth": 1.05
+  },
+  "D4": {
+   "vz": 16.7
+  }
+ },
+ "edges": {
+  "J1": {
+   "pad": "",
+   "mm": 5.79
+  }
+ },
+ "chips": {
+  "U4": [
+   {
+    "pin": "VS",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Power supply, 2.7V to 5.5V",
+    "range": [
+     2.7,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "VS",
+    "need": "capacitor",
+    "why": "needs 0.1 uF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 31,
+    "quote": "A typical value for this supply bypass capacitor is 0.1",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "Vbus",
+    "need": "driven",
+    "why": "is the bus voltage input",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Bus voltage input",
+    "found": true
+   },
+   {
+    "pin": "A0",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   },
+   {
+    "pin": "A1",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   }
+  ],
+  "U6": [
+   {
+    "pin": "VS",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Power supply, 2.7V to 5.5V",
+    "range": [
+     2.7,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "VS",
+    "need": "capacitor",
+    "why": "needs 0.1 uF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 31,
+    "quote": "A typical value for this supply bypass capacitor is 0.1",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "Vbus",
+    "need": "driven",
+    "why": "is the bus voltage input",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Bus voltage input",
+    "found": true
+   },
+   {
+    "pin": "A0",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   },
+   {
+    "pin": "A1",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   }
+  ],
+  "U8": [
+   {
+    "pin": "VS",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Power supply, 2.7V to 5.5V",
+    "range": [
+     2.7,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "VS",
+    "need": "capacitor",
+    "why": "needs 0.1 uF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 31,
+    "quote": "A typical value for this supply bypass capacitor is 0.1",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "Vbus",
+    "need": "driven",
+    "why": "is the bus voltage input",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Bus voltage input",
+    "found": true
+   },
+   {
+    "pin": "A0",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   },
+   {
+    "pin": "A1",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+    "page": 3,
+    "quote": "Address pin. Connect to GND, SCL, SDA, or VS",
+    "found": true
+   }
+  ],
+  "U9": [
+   {
+    "pin": "V+",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 35,
+    "quote": "operates on a power-supply range from 1.7 V to 5.5 V",
+    "range": [
+     1.7,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "V+",
+    "need": "capacitor",
+    "why": "needs 100 nF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 35,
+    "quote": "A recommended value for this supply bypass capacitor is 100 nF",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "ADD0",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 4,
+    "quote": "Address select. Connect to GND, V+, SDA, or SCL",
+    "found": true
+   }
+  ],
+  "U10": [
+   {
+    "pin": "V+",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 35,
+    "quote": "operates on a power-supply range from 1.7 V to 5.5 V",
+    "range": [
+     1.7,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "V+",
+    "need": "capacitor",
+    "why": "needs 100 nF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 35,
+    "quote": "A recommended value for this supply bypass capacitor is 100 nF",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "ADD0",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+    "page": 4,
+    "quote": "Address select. Connect to GND, V+, SDA, or SCL",
+    "found": true
+   }
+  ],
+  "U5": [
+   {
+    "pin": "IN",
+    "need": "volts",
+    "why": "input range",
+    "severity": "error",
+    "source": "https://www.diodes.com/assets/Datasheets/AP63200-AP63201-AP63203-AP63205.pdf",
+    "page": 1,
+    "quote": "VIN 3.8V to 32V",
+    "range": [
+     3.8,
+     32
+    ],
+    "found": true
+   },
+   {
+    "pin": "5",
+    "need": "driven",
+    "why": "feeds the coil",
+    "severity": "error",
+    "source": "https://www.diodes.com/assets/Datasheets/AP63200-AP63201-AP63203-AP63205.pdf",
+    "page": 2,
+    "quote": "SW is the switching node that supplies power to the output",
+    "found": true
+   },
+   {
+    "pin": "BST",
+    "need": "driven",
+    "why": "needs 100 nF to SW",
+    "severity": "error",
+    "source": "https://www.diodes.com/assets/Datasheets/AP63200-AP63201-AP63203-AP63205.pdf",
+    "page": 2,
+    "quote": "capacitor is required from SW to BST",
+    "found": true
+   }
+  ],
+  "U7": [
+   {
+    "pin": "VOUT",
+    "need": "capacitor",
+    "why": "needs 1 uF or more",
+    "severity": "error",
+    "source": "https://www.diodes.com/assets/Datasheets/AP2112.pdf",
+    "page": 1,
+    "quote": "Output Current: 600mA (Min.)",
+    "least": 9e-07,
+    "found": true
+   }
+  ],
+  "U11": [
+   {
+    "pin": "VDD",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://sensirion.com/resource/datasheet/sht4x",
+    "page": 9,
+    "quote": "Supply voltage VDD  1.08 3.3 3.6 V",
+    "range": [
+     1.08,
+     3.6
+    ],
+    "found": true
+   }
+  ],
+  "U12": [
+   {
+    "pin": "IN",
+    "need": "volts",
+    "why": "input range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ref30.pdf",
+    "page": 4,
+    "quote": "Input voltage",
+    "range": [
+     2.55,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "IN",
+    "need": "capacitor",
+    "why": "needs more than 0.47 uF",
+    "severity": "warning",
+    "source": "https://www.ti.com/lit/ds/symlink/ref30.pdf",
+    "page": 25,
+    "quote": "Use a supply bypass capacitor greater than 0.47",
+    "least": 4.7e-07,
+    "found": true
+   }
+  ],
+  "U13": [
+   {
+    "pin": "VDD",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+    "page": 4,
+    "quote": "Power supply (VDD to GND)",
+    "range": [
+     2,
+     5.5
+    ],
+    "found": true
+   },
+   {
+    "pin": "VDD",
+    "need": "capacitor",
+    "why": "needs 0.1 uF",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+    "page": 3,
+    "quote": "power-supply decoupling capacitor to GND",
+    "least": 9e-08,
+    "found": true
+   },
+   {
+    "pin": "ADDR",
+    "need": "driven",
+    "why": "sets the address",
+    "severity": "error",
+    "source": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+    "page": 3,
+    "quote": "I2C target address select",
+    "found": true
+   }
+  ],
+  "U14": [
+   {
+    "pin": "8",
+    "need": "volts",
+    "why": "supply range",
+    "severity": "error",
+    "source": "https://ww1.microchip.com/downloads/aemDocuments/documents/MSLD/ProductDocuments/DataSheets/MCP6001-1R-1U-2-4-1-MHz-Low-Power-Op-Amp-DS20001733L.pdf",
+    "page": 1,
+    "quote": "Supply Voltage: 1.8V to 6.0V",
+    "range": [
+     1.8,
+     6
+    ],
+    "found": true
+   }
+  ]
+ },
+ "evidence": {
+  "regulators.U5.volts": {
+   "source": "https://www.diodes.com/assets/Datasheets/AP63200-AP63201-AP63203-AP63205.pdf",
+   "page": 1,
+   "quote": "5.0V: AP63205",
+   "found": true
+  },
+  "regulators.U5.max": {
+   "source": "https://www.diodes.com/assets/Datasheets/AP63200-AP63201-AP63203-AP63205.pdf",
+   "page": 1,
+   "quote": "2A Continuous Output Current",
+   "found": true
+  },
+  "regulators.U7.max": {
+   "source": "https://www.diodes.com/assets/Datasheets/AP2112.pdf",
+   "page": 1,
+   "quote": "Output Current: 600mA (Min.)",
+   "found": true
+  },
+  "parts.Q2.rds_on": {
+   "source": "https://www.aosmd.com/sites/default/files/res/datasheets/AO3400A.pdf",
+   "page": 1,
+   "quote": "RDS(ON) (at VGS = 4.5V)",
+   "found": true
+  },
+  "parts.Q3.rds_on": {
+   "source": "https://www.aosmd.com/sites/default/files/res/datasheets/AO3400A.pdf",
+   "page": 1,
+   "quote": "RDS(ON) (at VGS = 4.5V)",
+   "found": true
+  },
+  "parts.Q1.rds_on": {
+   "source": "https://www.aosmd.com/sites/default/files/res/datasheets/AO4407A.pdf",
+   "page": 1,
+   "quote": "RDS(ON) < 13mΩ (VGS = -10V)",
+   "found": true
+  }
+ }
+}

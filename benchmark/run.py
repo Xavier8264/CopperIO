@@ -7,6 +7,7 @@ from pathlib import Path
 
 from faults import ANY, FAULTS
 from heldback import HELD
+from torture import TORTURE
 from unseen import UNSEEN
 
 from copperio.checks import check
@@ -14,28 +15,37 @@ from copperio.kicad import Project
 
 HERE = Path(__file__).parent
 CHECKS = ["erc", "drc", "fab", "circuit", "layout"]
-SETS = {"board": FAULTS, "sensor": HELD, "charger": UNSEEN}
+SETS = {"board": FAULTS, "sensor": HELD, "charger": UNSEEN, "torture": TORTURE}
 TEXT = """# Fault benchmark
 
 | Set | Caught |
 |---|---|
+| Torture-test board, first run | **14 of 42** (KiCad alone 11) |
 | Second held-back set, first run | **7 of 31** (KiCad alone 6) |
 | First held-back set, first run | **13 of 25** (KiCad alone 8) |
+| Torture-test board, now | {torture} |
 | Second held-back set, now | {unseen} |
 | First held-back set, now | {held} |
 | Known faults | {known} |
 
-Only the two first runs say anything about a new mistake, and they say that most get past these checks. Each set was \
-written for a board the checks had not seen, from published lists of common mistakes, and run before the checks were \
-changed for it: at commit 4c054a6 for the first set and 7d5d42b for the second. Nine rules written for the misses of the \
-first set caught nothing more in the second. The other lines are regression tests, because the checks were then \
-improved with those very faults. CopperIO's authors chose all three sets. What rules miss is why a design also needs \
-its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here.
+Only the three first runs say anything about a new mistake, and they say that most get past these checks. Each set was \
+written for a board the checks had not seen and run before the checks were changed for it: at commit 4c054a6 for the \
+first set, 7d5d42b for the second and bd80b5f for the torture-test board. Seven of the torture faults could not be built at \
+first, because the script put a pin on two nets; they were run with the same checks once that was mended. Nine rules \
+written for the misses of the first set caught nothing more in the second. The other lines are regression tests, because \
+the checks were then improved with those very faults. CopperIO's authors chose all four sets, and for the torture-test \
+board the same AI wrote the board, its datasheet rules and its faults. What rules miss is why a design also needs \
+its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here. On the torture-test board the simulations caught \
+6 faults that the checks had missed, once the errors in the simulator that the clean board exposed were mended.
 
 Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net \
 at fault. Known faults also need the right code. One surge protection fault is in the clean board too, so there the \
 finding itself counts. The clean boards give: {clean}. False alarms on published boards are \
 in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
+
+## Torture-test board
+
+{torture_table}
 
 ## Second held-back set
 
@@ -95,10 +105,11 @@ def main():
         known="**{} of {}** (KiCad alone {})".format(*score_of["board"]),
         held="**{} of {}** (KiCad alone {})".format(*score_of["sensor"]),
         unseen="**{} of {}** (KiCad alone {})".format(*score_of["charger"]),
+        torture="**{} of {}** (KiCad alone {})".format(*score_of["torture"]),
         clean="; ".join(f"`{name}/` {levels.count('error')} errors, {levels.count('warning')} warnings"
                         for name, levels in clean.items()),
         known_table="\n".join(table(rows["board"])), held_table="\n".join(table(rows["sensor"])),
-        unseen_table="\n".join(table(rows["charger"])))
+        unseen_table="\n".join(table(rows["charger"])), torture_table="\n".join(table(rows["torture"])))
     if "--write" in sys.argv:
         (HERE / "RESULTS.md").write_text(text, encoding="utf-8")
     print(text)

@@ -2,15 +2,64 @@
 
 | Set | Caught |
 |---|---|
+| Torture-test board, first run | **14 of 42** (KiCad alone 11) |
 | Second held-back set, first run | **7 of 31** (KiCad alone 6) |
 | First held-back set, first run | **13 of 25** (KiCad alone 8) |
+| Torture-test board, now | **19 of 42** (KiCad alone 11) |
 | Second held-back set, now | **26 of 31** (KiCad alone 6) |
 | First held-back set, now | **25 of 25** (KiCad alone 8) |
 | Known faults | **48 of 49** (KiCad alone 19) |
 
-Only the two first runs say anything about a new mistake, and they say that most get past these checks. Each set was written for a board the checks had not seen, from published lists of common mistakes, and run before the checks were changed for it: at commit 4c054a6 for the first set and 7d5d42b for the second. Nine rules written for the misses of the first set caught nothing more in the second. The other lines are regression tests, because the checks were then improved with those very faults. CopperIO's authors chose all three sets. What rules miss is why a design also needs its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here.
+Only the three first runs say anything about a new mistake, and they say that most get past these checks. Each set was written for a board the checks had not seen and run before the checks were changed for it: at commit 4c054a6 for the first set, 7d5d42b for the second and bd80b5f for the torture-test board. Seven of the torture faults could not be built at first, because the script put a pin on two nets; they were run with the same checks once that was mended. Nine rules written for the misses of the first set caught nothing more in the second. The other lines are regression tests, because the checks were then improved with those very faults. CopperIO's authors chose all four sets, and for the torture-test board the same AI wrote the board, its datasheet rules and its faults. What rules miss is why a design also needs its datasheet rules (`chips` in the spec), the simulations and an independent review; none of those is scored here. On the torture-test board the simulations caught 6 faults that the checks had missed, once the errors in the simulator that the clean board exposed were mended.
 
-Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net at fault. Known faults also need the right code. One surge protection fault is in the clean board too, so there the finding itself counts. The clean boards give: `board/` 0 errors, 41 warnings; `sensor/` 0 errors, 33 warnings; `charger/` 0 errors, 62 warnings. False alarms on published boards are in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
+Each fault is put alone into a copy of a clean board, and counts as caught only when a new finding names a part or net at fault. Known faults also need the right code. One surge protection fault is in the clean board too, so there the finding itself counts. The clean boards give: `board/` 0 errors, 41 warnings; `sensor/` 0 errors, 33 warnings; `charger/` 0 errors, 61 warnings; `torture/` 0 errors, 163 warnings. False alarms on published boards are in [REAL_BOARDS.md](REAL_BOARDS.md). Run this yourself with `python benchmark/run.py`.
+
+## Torture-test board
+
+| Fault | Stage | CopperIO | KiCad alone |
+|---|---|---|---|
+| Two current monitors on one address | schematic | caught: i2c_same_address | no |
+| Temperature sensor and converter on one address | schematic | **missed** | no |
+| Current monitor's sense inputs swapped | schematic | **missed** | no |
+| Both sense inputs on the same end of the shunt | schematic | **missed** | no |
+| Current monitor's voltage input left open | schematic | caught: chip_rule, pin_not_connected, pin_not_driven | yes |
+| 5 V shunt 20 ohm instead of 20 milliohm | schematic | **missed** | no |
+| Shunt too large for the monitor's range | schematic | **missed** | no |
+| Heater resistors 3.3 ohm instead of 33 | schematic | **missed** | no |
+| Heater resistors in a 0402 package | schematic | **missed** | no |
+| Heater on from power-up: gate pulled up instead of down | schematic | **missed** | no |
+| Heater transistor's gate driven through 100 megohm | schematic | **missed** | no |
+| Amplifier's feedback resistor missing | schematic | **missed** | no |
+| Amplifier gain ten times too high, so its output is stuck at the supply | schematic | **missed** | no |
+| Amplifier supplied from 12 V | schematic | caught: chip_rule, logic_level, shared_decoupling | no |
+| 12 V divider upside down, 9.8 V into the processor | schematic | caught: logic_level | no |
+| 5 V divider's lower resistor missing | schematic | caught: logic_level | no |
+| 16-bit converter's input on 5 V with a 3.3 V supply | schematic | **missed** | no |
+| Analog voltage on a pin without a converter | schematic | caught: pin_not_connected | yes |
+| Thermistor's divider resistor 10 ohm instead of 10k | schematic | **missed** | no |
+| Voltage reference's input and output swapped | schematic | caught: chip_rule, pin_to_pin, power_pin_not_driven | yes |
+| 4 V reference on a 3.3 V supply | schematic | **missed** | no |
+| Converter's feedback on its switching pin | schematic | **missed** | no |
+| Converter's bootstrap capacitor missing | schematic | caught: chip_rule | no |
+| Converter's inductor 47 nH instead of 4.7 uH | schematic | **missed** | no |
+| Reverse-polarity transistor drawn backwards | schematic | **missed** | no |
+| Surge clamp reversed | schematic | caught: diode_short | no |
+| 5 V surge clamp on the 12 V input | schematic | caught: clamp_too_low | no |
+| Fuse smaller than the board's current | schematic | **missed** | no |
+| Diode from the 5 V rail reversed | schematic | **missed** | no |
+| 3.3 V regulator fed from 12 V | schematic | **missed** | no |
+| Humidity sensor supplied from 5 V | schematic | caught: chip_rule, logic_level | no |
+| Flash data lines swapped | schematic | **missed** | no |
+| Data and clock swapped at the processor | schematic | **missed** | no |
+| Temperature sensor far from the heater it should measure | layout | caught: clearance, hole_clearance, silk_over_copper, silk_overlap, solder_mask_bridge, unconnected_items | yes |
+| Measured track narrowed to 0.1 mm | layout | caught: track_width | yes |
+| Heater 1's current through one 0.1 mm neck | layout | caught: track_width, unconnected_items | yes |
+| Converter's input capacitors 15 mm away | layout | caught: clearance, courtyards_overlap, decoupling_far, shorting_items, silk_over_copper, silk_overlap, solder_mask_bridge, stale_pour, unconnected_items | yes |
+| Test pad under the processor | layout | caught: clearance, courtyards_overlap, hole_clearance, shorting_items, silk_over_copper, silk_overlap, solder_mask_bridge, unconnected_items | yes |
+| Test pad covered by solder mask | layout | **missed** | no |
+| Supply terminal's wire entry faces the board | layout | caught: clearance, courtyards_overlap, hole_clearance, silk_over_copper, silk_overlap, solder_mask_bridge, starved_thermal | yes |
+| Inner ground plane left out | layout | caught: unconnected_items | yes |
+| Both heaters moved onto the voltage reference | layout | caught: clearance, courtyards_overlap, hole_clearance, shorting_items, silk_over_copper, silk_overlap, solder_mask_bridge, unconnected_items | yes |
 
 ## Second held-back set
 
