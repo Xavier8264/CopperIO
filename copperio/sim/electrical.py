@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-from ..kicad import finding
+from ..kicad import finding, kind_of
 from .circuit import Circuit, clean, rail_volts
 
 RESISTOR_WATTS = {"0201": 0.05, "0402": 0.0625, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5, "2010": 0.75,
@@ -98,15 +98,16 @@ def part_faults(circuit, op):
                     message=f"LED {ref} carries {amps * 1e3:.3g} mA, limit {limit * 1e3:.3g} mA", refs=[ref],
                     fix=f"Raise {series} to about {better} ohms." if series else "Add a series resistor.")
     for ref, part in circuit.parts.items():
+        kind = kind_of(ref, part)
         size = next((s for s in RESISTOR_WATTS if s in part["footprint"]), None)
         watts = float(op.watts.get(ref, [0])[-1].real)
-        limit = circuit.stat(ref, "watts", RESISTOR_WATTS.get(size)) if re.match(r"R\d", ref) else None
+        limit = circuit.stat(ref, "watts", RESISTOR_WATTS.get(size)) if kind == "R" else None
         if limit and watts > limit:
             yield finding("error", "resistor_overload", f"{ref} dissipates {watts:.3g} W and is rated {limit} W", [ref],
                           fix="Use a larger package or a higher value.")
         rating = re.search(r"(?<![\d.])(\d+(?:\.\d+)?) ?V\b", f"{part['value']} {part['fields'].get('Voltage', '')}")
         ends = circuit.two(part)
-        if re.match(r"C\d", ref) and rating and ends:
+        if kind == "C" and rating and ends:
             across = abs(last(op, ends[0]) - last(op, ends[1]))
             if across > float(rating[1]):
                 yield finding("error", "capacitor_overvoltage", f"{ref} sees {across:.3g} V and is rated {rating[1]} V",

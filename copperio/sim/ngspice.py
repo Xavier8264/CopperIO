@@ -4,11 +4,16 @@ import re
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import numpy as np
 
 from ..engine import cli
+from ..kicad import number
+
+SETTLED = "tran 0.1m 200m"
+LOOSER = [".options cshunt=10p abstol=1u vntol=100u", ".options cshunt=10p abstol=1u vntol=100u reltol=0.01"]
 
 
 def library():
@@ -18,17 +23,34 @@ def library():
 
 
 def run(lines, analyses, timeout=120):
-    """One dict of vectors per analysis; the sweep variable is under 'x'."""
+    """One dict of vectors per analysis; the sweep variable is under 'x'. What does not solve is tried again with
+    looser tolerances, and an operating point then also as the end of a slow start."""
+    results, output = attempt(lines, analyses, timeout)
+    for i, analysis in enumerate(analyses):
+        for options, again in product(LOOSER, [analysis, *([SETTLED] if analysis == "op" else [])]):
+            if results[i] is None:
+                (results[i],), output = attempt([*lines, options], [again], timeout)
+    if None in results:
+        faults = [line for line in output.splitlines() if "error" in line.lower() or "singular" in line]
+        raise RuntimeError("The circuit did not solve: " + ("; ".join(faults[:6]) or output[-600:]))
+    return results
+
+
+def attempt(lines, analyses, timeout):
     with tempfile.TemporaryDirectory() as folder:
         deck = Path(folder) / "deck.cir"
         deck.write_text("\n".join(["CopperIO", *lines, ".end"]), encoding="utf-8")
         done = subprocess.run([sys.executable, "-m", __name__, library(), deck, *map(str.lower, analyses)],
                               capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        results = [read(deck.with_suffix(f".{i}")) for i in range(len(analyses))]
-        if None in results:
-            faults = [line for line in done.stdout.splitlines() if "error" in line.lower() or "singular" in line]
-            raise RuntimeError("The circuit did not solve: " + ("; ".join(faults[:6]) or (done.stdout + done.stderr)[-600:]))
-        return results
+        results = [finished(analysis, read(deck.with_suffix(f".{i}"))) for i, analysis in enumerate(analyses)]
+        return results, done.stdout + done.stderr
+
+
+def finished(analysis, vectors):
+    """None for a transient that ngspice gave up on halfway: it writes that out like any other."""
+    if vectors and analysis.startswith("tran") and vectors["x"][-1] < 0.99 * number(analysis.split()[2]):
+        return None
+    return vectors
 
 
 def read(path):

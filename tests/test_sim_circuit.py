@@ -1,6 +1,7 @@
 import json
 import math
 
+import numpy as np
 import pytest
 
 from copperio.kicad import Project
@@ -62,6 +63,30 @@ def test_divider_and_heat(board):
     assert op.volts["MID"][0] == pytest.approx(4, rel=1e-3)
     assert op.watts["R2"][0] == pytest.approx(4e-3, rel=1e-3)
     assert sum(op.watts.values())[0] == pytest.approx(0, abs=1e-6)
+
+
+def test_shunt_is_a_resistor_and_unknown_parts_are_named(board):
+    parts = {"J1": J5V, "RS1": part("1k", "=+5V =MID", "Device:R"), "R2": part("4k", "=MID =GND"),
+             "ZZ1": part("?", "=MID =GND")}
+    circuit = Circuit(board(parts))
+    assert float(circuit.run("op")[0].volts["MID"][-1]) == pytest.approx(4, rel=1e-3)
+    assert any(line.startswith("ZZ1: left out") for line in circuit.unverified())
+
+
+def test_transient_that_stopped_early_is_not_a_result():
+    vectors = {"x": np.array([0, 1e-4])}
+    assert ngspice.finished("tran 0.01m 20m", vectors) is None
+    assert ngspice.finished("tran 0.01m 0.1m", vectors) is vectors
+
+
+def test_chip_with_its_own_regulator_still_drives_its_outputs(board):
+    chip = part("MCU", "VDD:power_in=+3V3 VCORE:power_out=+1V1 GND:power_in=GND PB0:bidirectional=GATE", "")
+    parts = {"J1": part("Conn", "=+3V3 =GND"), "U1": chip, "R1": part("100", "=+3V3 =LOAD", "Device:R"),
+             "R2": part("100k", "=GATE =GND", "Device:R"), "Q1": part("NMOS", "G=GATE D=LOAD S=GND")}
+    spec = {"sources": {"J1.1": 3.3}, "parts": {"Q1": {"rds_on": 0.05, "vgs": 3, "vth": 1}},
+            "regulators": {"U1": {"input": "VDD", "output": "VCORE", "volts": 1.1, "dropout": 0.3}}}
+    circuit = Circuit(board(parts, **spec), "full")
+    assert float(circuit.run("op")[0].volts["LOAD"][-1]) < 0.1
 
 
 def test_rc_start_and_response(board):

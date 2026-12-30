@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import signals
 from .evidence import proven
-from .kicad import finding, is_ground, nets_of, number, pins_named
+from .kicad import finding, is_ground, kind_of, nets_of, number, pins_named
 from .parts import split_name
 
 CHIPS = json.loads((Path(__file__).parent / "chips.json").read_text(encoding="utf-8"))
@@ -37,7 +37,7 @@ class Circuit:
 
     def kind(self, ref):
         """R, C, L, D, Q, Y, J or U, whatever prefix the designer used."""
-        prefix = re.match(r"[A-Z]*", ref)[0]
+        prefix = kind_of(ref, self.parts[ref])
         return {"RN": "R", "FB": "L", "LED": "D", "X": "Y", "P": "J", "CN": "J", "USB": "J", "IC": "U",
                 "JP": "SW", "SB": "SW", "S": "SW"}.get(prefix, prefix)
 
