@@ -254,3 +254,13 @@ def test_no_cooling_vias_where_a_footprint_has_its_own(sensor):
         thermal_vias(Router(board, FABS["jlcpcb"], 1.0), {board.FindNet("GND").GetNetCode()})
         counts.append(len(board.GetTracks()) - before)
     assert counts[0] and not counts[1]
+
+
+def test_joined_pads_of_a_net_tie_are_reached(tmp_path):
+    project = str(tmp_path / "tie.kicad_pro")
+    parts = {"R1": {"symbol": "Device:R", "value": "10m", "footprint": "0805"},
+             "NT1": {"symbol": "Device:NetTie_2", "value": "tie", "footprint": "NetTie:NetTie-2_SMD_Pad0.5mm"},
+             "R2": {"symbol": "Device:R", "value": "1k", "footprint": "0402"}}
+    schematic(project, parts, {"LOAD": ["R1.1", "NT1.1"], "SENSE": ["NT1.2", "R2.1"]}, ["R1.2", "R2.2"])
+    place(project, {"size": [20, 15]}, {})
+    assert route(project, seconds=20)["open"] == {}

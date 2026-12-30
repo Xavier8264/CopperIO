@@ -73,7 +73,10 @@ class Router:
         self.fixed = [*board.GetPads(), *board.GetTracks()]
         self.areas = [z for z in board.Zones() if z.GetIsRuleArea()]
         self.areas += [z for f in board.GetFootprints() for z in f.Zones() if z.GetIsRuleArea()]
-        self.graphics = [*board.GetDrawings(), *(g for f in board.GetFootprints() for g in f.GraphicalItems())]
+        self.graphics = [(g, False) for g in board.GetDrawings()]
+        for part in board.GetFootprints():
+            pads = [p.GetBoundingBox() for p in part.Pads()]
+            self.graphics += [(g, any(g.GetBoundingBox().Intersects(p) for p in pads)) for g in part.GraphicalItems()]
 
     def mask(self, item, layer, grow):
         if isinstance(item, pcbnew.ZONE):
@@ -98,10 +101,11 @@ class Router:
         depth = 1 if kind == "via" else len(self.cu)
         cells = np.zeros((depth, *self.shape[1:]), np.int32)
 
-        def claim(level, window, code):
+        def claim(level, window, code, share=False):
             rows, columns, mask = window
             view = cells[level, rows, columns]
-            view[mask & (view != 0) & (view != code)] = -1
+            if not share:
+                view[mask & (view != 0) & (view != code)] = -1
             view[mask & (view == 0)] = code
 
         inside = np.zeros(self.shape[1:], bool)
@@ -118,9 +122,9 @@ class Router:
                     gap = max(clearance, self.nets[code].clearance if code else 0)
                     claim(level, self.mask(item, layer, half + gap + self.sag / (half + gap)), code or -1)
             opening = {pcbnew.F_Cu: pcbnew.F_Mask, pcbnew.B_Cu: pcbnew.B_Mask}.get(layer, layer)
-            for item in self.graphics:
+            for item, on_pad in self.graphics:  # copper drawn over a pad, as in a net tie, leaves the pad reachable
                 if item.GetLayer() in (layer, opening):
-                    claim(level, self.mask(item, item.GetLayer(), half + clearance), -1)
+                    claim(level, self.mask(item, item.GetLayer(), half + clearance), -1, on_pad)
             for area in self.areas:
                 banned = area.GetDoNotAllowVias() if kind == "via" else area.GetDoNotAllowTracks()
                 if banned and area.IsOnLayer(layer):
