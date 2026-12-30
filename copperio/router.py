@@ -245,7 +245,7 @@ class Router:
         ends = self.tips.get(item.m_Uuid.AsString())
         if ends is not None:
             level = self.cu.index(item.GetLayer()) * plane
-            return np.array([level + round(y) * self.shape[2] + round(x) for x, y in ends], np.int64)
+            return np.array([level + int(y) * self.shape[2] + int(x) for x, y in ends], np.int64)
         for i, layer in enumerate(self.cu):
             if not self.usable[i] or not item.IsOnLayer(layer):
                 continue

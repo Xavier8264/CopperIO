@@ -42,6 +42,13 @@ def offset(points, shift):
     return points + shift * joints
 
 
+def tip(end, centre):
+    """The cell by a track's end that is no nearer to the pair's other track."""
+    cells = np.floor(end) + [[0, 0], [0, 1], [1, 0], [1, 1]]
+    clear = cells[(cells - end) @ (end - centre) > -1e-6]
+    return clear[np.linalg.norm(clear - end, axis=1).argmin()]
+
+
 def centre_line(router, start, end, half, clearance):
     """Straight corners, in cells, of a single-layer path wide enough for the pair."""
     grid, wide = router.grid, router.owner("track", half, clearance)
@@ -121,7 +128,8 @@ def lay_pairs(router, codes):
                 spots = offset(line, way)
                 for i, (a, b) in enumerate(zip(spots, spots[1:])):
                     track = router.track(a, b, width, layer, net.code)
-                    tips[track.m_Uuid.AsString()] = [a] * (i == 0) + [b] * (i == len(spots) - 2)
+                    tips[track.m_Uuid.AsString()] = ([tip(a, line[0])] * (i == 0)
+                                                     + [tip(b, line[-1])] * (i == len(spots) - 2))
             total += np.linalg.norm(np.diff(line, axis=0), axis=1).sum() * router.grid.pitch
             router.fixed = [*board.GetPads(), *board.GetTracks()]
             router.owners.clear()
