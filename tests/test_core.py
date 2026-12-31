@@ -172,6 +172,15 @@ def test_merge_changes_one_part_and_keeps_the_rest(tmp_path):
     parts = Project(project).netlist()
     assert parts["R6"]["value"] == "2k" and "R4" not in parts and len(parts) == len(SENSOR["parts"]) - 1
     assert parts["U2"]["pins"]["7"]["net"] == "XTAL1"
+    schematic(project, {}, {}, no_connect=["U2.7"], merge=True)
+    assert Project(project).netlist()["U2"]["pins"]["7"]["type"].endswith("no_connect")
+
+
+def test_merge_does_not_hide_a_pin_left_open_by_mistake(tmp_path):
+    project = str(tmp_path / "x.kicad_pro")
+    schematic(project, **SENSOR | {"nets": {n: [p for p in pins if p != "U2.7"] for n, pins in SENSOR["nets"].items()}})
+    found = schematic(project, {"R6": {"value": "2k"}}, {}, merge=True)
+    assert any(pin.startswith("U2.7 ") for pin in found["open_pins"])
 
 
 def test_each_step_waits_for_the_one_before(tmp_path):

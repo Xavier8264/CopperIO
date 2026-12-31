@@ -34,7 +34,7 @@ def spec(project: str, changes: dict | None = None) -> dict:
     edges: {"J1": {"pad", "mm"}}: how far the maker's drawing puts the board edge from the centre of a connector's pad,
     or of its locating holes with pad "",
     evidence: {"loads.U2.VDD": "the user" or {source: datasheet URL or file, page, quote: its exact words}}. The quote
-    is looked up; what is not found stays unverified."""
+    is looked up and must hold the number; otherwise it stays unverified."""
     if RESERVED & (changes or {}).keys():
         raise ValueError(f"{', '.join(sorted(RESERVED))} are set by their own tools")
     home = Project(project)

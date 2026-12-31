@@ -420,7 +420,7 @@
     "severity": "error",
     "source": "https://www.diodes.com/assets/Datasheets/AP2112.pdf",
     "page": 1,
-    "quote": "Output Current: 600mA (Min.)",
+    "quote": "Stable with 1.0µF Flexible Cap",
     "least": 9e-07,
     "found": true
    }
@@ -476,7 +476,7 @@
     "severity": "error",
     "source": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
     "page": 4,
-    "quote": "Power supply (VDD to GND)",
+    "quote": "Power supply (VDD to GND) 2 5.5 V",
     "range": [
      2,
      5.5
@@ -490,7 +490,7 @@
     "severity": "error",
     "source": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
     "page": 3,
-    "quote": "power-supply decoupling capacitor to GND",
+    "quote": "Connect a 0.1μF, power-supply decoupling capacitor to GND",
     "least": 9e-08,
     "found": true
    },
@@ -544,13 +544,13 @@
   "parts.Q2.rds_on": {
    "source": "https://www.aosmd.com/sites/default/files/res/datasheets/AO3400A.pdf",
    "page": 1,
-   "quote": "RDS(ON) (at VGS = 4.5V)",
+   "quote": "RDS(ON) (at VGS = 4.5V) < 32m",
    "found": true
   },
   "parts.Q3.rds_on": {
    "source": "https://www.aosmd.com/sites/default/files/res/datasheets/AO3400A.pdf",
    "page": 1,
-   "quote": "RDS(ON) (at VGS = 4.5V)",
+   "quote": "RDS(ON) (at VGS = 4.5V) < 32m",
    "found": true
   },
   "parts.Q1.rds_on": {
