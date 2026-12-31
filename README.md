@@ -33,7 +33,8 @@ Everything is an ordinary KiCad project. Open it in KiCad at any time, change it
 No tool can promise that an AI never makes things up. CopperIO is built so that made-up facts do not pass as checked ones:
 
 - KiCad and CopperIO's own rules decide whether a check passes. The assistant cannot mark one as passed.
-- A number from a datasheet needs the document, the page and the exact words. CopperIO opens the document and looks them up.
+- A number from a datasheet needs the document, the page and the exact words. CopperIO opens the document, looks them up and
+  checks that they hold that number.
 - Pin names of a new part are refused when they are not in its datasheet. Part numbers are compared with the live catalogue.
 - `check` tests each chip against rules from its datasheet, CopperIO's own and those the assistant adds with quotes. Chips
   without any are listed.

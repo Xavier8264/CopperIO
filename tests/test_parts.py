@@ -1,7 +1,7 @@
 import pytest
 
 from copperio import parts
-from copperio.evidence import proven
+from copperio.evidence import proven, silent, states
 from copperio.kicad import dump, number, parse
 from copperio.spec import spec
 
@@ -41,4 +41,20 @@ def test_spec_evidence_is_looked_up(tmp_path):
     spec(str(tmp_path), {"loads": {"U1.VDD": 0.03}, "evidence": {
         key: {"source": "u1.txt", "quote": quote, "found": True} for key, quote in claims.items()}})
     merged = spec(str(tmp_path), {"loads": {"U2.VDD": 0.09}})
-    assert proven(merged) == {"loads.U1.VDD"} and merged["loads"] == {"U1.VDD": 0.03, "U2.VDD": 0.09}
+    assert proven(merged) == {"loads.U1.VDD"} and silent(merged) == [] and merged["loads"] == {"U1.VDD": 0.03, "U2.VDD": 0.09}
+
+
+def test_a_quote_must_hold_the_number(tmp_path):
+    (tmp_path / "fet.txt").write_text("RDS(ON) (at VGS = 4.5V) < 32 mOhm. Efficiency 90 %")
+    given = {"parts": {"Q1": {"rds_on": 0.032}, "Q2": {"rds_on": 0.032}},
+             "evidence": {"parts.Q1.rds_on": {"source": "fet.txt", "quote": "(at VGS = 4.5V) < 32 mOhm"},
+                          "parts.Q2.rds_on": {"source": "fet.txt", "quote": "RDS(ON) (at VGS = 4.5V)"}}}
+    merged = spec(str(tmp_path), given)
+    assert silent(merged) == ["parts.Q2.rds_on"] and proven(merged) == {"parts.Q1.rds_on"}
+
+
+@pytest.mark.parametrize("quote,value,held", [
+    ("2.7V to 5.5V", [2.7, 5.5], True), ("Input voltage", [2.7, 5.5], False), ("90 % at 1 A", 0.9, True), ("100 nF", 1e-7, True),
+    ("22 kOhm", 22000, True), ("22 kOhm", 2200, False), ("-20 V", -20, True), ("no number needed", "GND", True), ("0 V", 1.0, False)])
+def test_numbers_are_matched_in_any_unit(quote, value, held):
+    assert states(quote, value) is held

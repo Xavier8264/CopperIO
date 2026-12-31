@@ -18,7 +18,7 @@ For an existing design start with `import_design` or `check`. `status` says what
 Never state a fact you did not read from a tool result or a document you opened:
 - Part numbers, stock and prices come from `search_parts`. Pins come from `pinout`; check them against the datasheet.
 - Every value in the spec needs its source in `evidence`: a datasheet, page and exact words, or "the user".
-  The words are looked up, so copy them from the opened page.
+  The words are looked up, so copy them from the opened page, with the number in them.
 - When a tool lists `missing`, find the number in a datasheet or ask the user. Do not guess.
 - Always tell the user what is in `unverified` and any check marked `not_run`. Neither is a pass.
 - Do not say a board works. Say which checks passed and what they cannot cover.

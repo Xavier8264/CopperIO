@@ -22,9 +22,9 @@ def current_design(home):
         parts[ref] = {"symbol": part["symbol"], "value": part["value"], "footprint": part["footprint"],
                       "dnp": part["dnp"], **{k: fields[v] for k, v in FIELDS.items() if fields.get(v)}}
         for pin, info in part["pins"].items():
-            if info["net"].startswith("unconnected-"):
+            if info["type"].endswith("no_connect"):
                 unused.append(f"{ref}.{pin}")
-            else:
+            elif not info["net"].startswith("unconnected-"):
                 nets.setdefault(info["net"], []).append(f"{ref}.{pin}")
     return parts, nets, unused
 
@@ -51,8 +51,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
     "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
     nets: {"GND": ["U1.GND", "C1.2"]}, pins by number or by name (a name takes every pin called that).
     no_connect: pins left open on purpose. powered: nets fed from off the board, ground included.
-    merge: change the present schematic instead; a null part is removed, a net given replaces that net and its
-    pins leave any other. Returns pins that are still open and parts without a footprint."""
+    merge: change the present schematic instead; a null part is removed, a net given replaces that net, and its
+    pins and those in no_connect leave any other. Returns pins that are still open and parts without a footprint."""
     home = Project(project)
     home.dir.mkdir(parents=True, exist_ok=True)
     if merge:
@@ -62,7 +62,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
         parts = {r: p if p is None else old_parts.get(r, {}) | p for r, p in (old_parts | parts).items()}
         gone = {r for r, p in parts.items() if p is None}
         parts = {r: p for r, p in parts.items() if p}
-        no_connect = [n for n in unused if n.split(".")[0] not in gone] + (no_connect or [])
+        opened = no_connect or []
+        no_connect = [n for n in unused if n.split(".")[0] not in gone] + opened
         powered = powered or re.findall(r'Flag" "([^"]*)"', home.sch.read_text(encoding="utf-8"))
         old_nets = {n: [p for p in ps if p.split(".")[0] not in gone] for n, ps in old_nets.items()}
     symbols, library, facts, default = {}, {}, {}, {}
@@ -76,7 +77,7 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
         library[ref] = {p["number"]: p | {"net": None} for p in pins(symbols[name])}
     wanted = {net: resolve(names or [], library) for net, names in nets.items()}
     if merge:
-        moved = {pin for found in wanted.values() for pin in found}
+        moved = {pin for found in wanted.values() for pin in found} | set(resolve(opened, library))
         kept = {n: [p for p in resolve(names, library) if p not in moved] for n, names in old_nets.items()}
         wanted = kept | wanted
     for net, found in wanted.items():

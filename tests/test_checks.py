@@ -103,6 +103,9 @@ def test_datasheet_rules_from_the_spec(tmp_path):
     assert codes({"U1": parts["U1"]}, chips) == ["chip_rule", "chip_rule_pin"]
     unsure = "; ".join(circuit.unverified(circuit.Circuit(parts, chips), chips))
     assert "not found: U1.CS2" in unsure and unsure.count("U1.") == 1 and "chips: U2" in unsure
+    chips["chips"]["U1"].append(rule | {"need": "volts", "range": [2.7, 5.5], "found": True})
+    assert any("does not hold the number" in line and line.endswith(": U1.~{CS} volts")
+               for line in circuit.unverified(circuit.Circuit(parts, chips), chips))
     for bad in ({"need": "magic"}, {"need": "capacitor"}):
         with pytest.raises(ValueError, match="need is one of"):
             spec(str(tmp_path), {"chips": {"U1": [rule | bad]}})
