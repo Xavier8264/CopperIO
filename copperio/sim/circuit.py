@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import evidence
-from ..kicad import Project, is_ground, nets_of, number, pins_named
+from ..kicad import Project, is_ground, kind_of, nets_of, number, pins_named
 from . import ngspice
 
 REGULATORS = json.loads((Path(__file__).parent / "regulators.json").read_text(encoding="utf-8"))
@@ -68,6 +68,7 @@ class Circuit:
         self.lines = ["Vss ss 0 dc 1 " + RAMP.format(1), ".options savecurrents rshunt=1e10 itl1=500 method=gear"]
         self.flows, self.asks, self.assumed, self.sources, self.regulators = [], {}, {}, {}, []
         self.driven, self.done, self.leds, self.floating_enables = {self.ground}, set(), [], []
+        self.left_out = []
         named = {*self.spec.get("regulators", {}), *self.spec.get("values", {}), *self.spec.get("closed", [])}
         if named - self.parts.keys():
             raise ValueError(f"Not in the circuit: {', '.join(sorted(named - self.parts.keys()))}")
@@ -126,7 +127,8 @@ class Circuit:
             grouped.setdefault(f"{name or key} = {value:g}", []).append(ref)
         return [f"{key}: stated without evidence" for key in stated if not f"{key}.".startswith(proven)] + [
             f"{what}: assumed" + (f" for {', '.join(refs[:12])}{' ...' if refs[12:] else ''}" if refs[0] else "")
-            for what, refs in grouped.items()]
+            for what, refs in grouped.items()] + [
+            f"{ref}: left out, as {ref} does not say what kind of part it is" for ref in self.left_out]
 
     def verdict(self, faults):
         return {"findings": faults, "missing": self.missing(), "unverified": self.unverified()}
@@ -172,10 +174,10 @@ class Circuit:
         nets = list(dict.fromkeys(i["net"] for i in part["pins"].values() if i["net"]))
         return nets if len(nets) == 2 else None
 
-    def attached(self, net, prefix):
-        """Two-terminal parts of a kind on a net, with the net at their other end."""
+    def attached(self, net, kind):
+        """Two-terminal parts of a kind (R, L or D) on a net, with the net at their other end."""
         return [(ref, next(n for n in ends if n != net)) for ref, _ in self.nets.get(net, [])
-                if re.match(prefix + r"\d", ref) and (ends := self.two(self.parts[ref]))]
+                if kind_of(ref, self.parts[ref]) == kind and (ends := self.two(self.parts[ref]))]
 
     def regulator(self, ref, part, stated):
         names = part["value"].upper(), part["symbol"].partition(":")[2].upper()
@@ -279,7 +281,7 @@ class Circuit:
             self.flow(ref, source, target, current)
 
     def part(self, ref, part):
-        kind = re.match(r"[A-Za-z]*", ref)[0].upper()
+        kind = kind_of(ref, part)
         ends = self.two(part)
         if part["fields"].get("Sim.Library") and part["fields"].get("Sim.Name"):
             self.model(ref, part)
@@ -319,6 +321,8 @@ class Circuit:
             self.transistor(ref, part)
         elif any(i["name"] == "+" for i in part["pins"].values()) and kind in ("U", "IC"):
             self.amplifiers(ref, part)
+        elif ends and kind not in ("U", "IC", "J", "P", "CN", "Y", "X", "BT", "TP", "H", "MH", "ANT", "AE"):
+            self.left_out.append(ref)
 
     def model(self, ref, part):
         """A maker's SPICE model named by KiCad's own Sim fields."""
@@ -492,10 +496,12 @@ class Circuit:
         states = dict(self.stated["pins"])
         if self.full:
             for ref, part in self.parts.items():
-                if re.match(r"(U|IC)\d", ref) and ref not in self.done:
+                if re.match(r"(U|IC)\d", ref):
+                    made = {r["output"] for r in self.regulators if r["ref"] == ref}
                     for info in part["pins"].values():
                         net = info["net"]
                         if info["type"] in ("output", "bidirectional", "tri_state") and net \
+                                and net not in made and not self.attached(net, "L") \
                                 and not any(n == net for _, n in states) and (state := self.turns_on(net)):
                             states[ref, net] = state
         for (ref, net), state in states.items():

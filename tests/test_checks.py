@@ -80,6 +80,26 @@ def test_buses_need_strong_pull_ups():
     assert codes(parts | {"R1": two("4.7k", "SDA", "+3V3")}) == []
 
 
+def test_twin_chips_on_one_bus_need_different_addresses():
+    chip = lambda a0: part("INA226", SDA=("SDA", "bidirectional"), SCL=("SCL", "input"), A0=(a0, "input"))
+    pulls = {"R1": two("4.7k", "SDA", "+3V3"), "R2": two("4.7k", "SCL", "+3V3")}
+    assert codes(pulls | {"U1": chip("GND"), "U2": chip("+3V3")}) == []
+    assert codes(pulls | {"U1": chip("GND"), "U2": chip("GND")}) == ["i2c_same_address"]
+
+
+def test_a_divider_counts_at_the_voltage_it_gives():
+    chip = part("X", VDD=("+3V3", "power_in"), IN=("SENSE", "input"))
+    parts = {"U1": chip, "C1": two("1uF", "+3V3", "GND"), "R1": two("100k", "SENSE", "+12V")}
+    assert codes(parts | {"R2": two("22k", "SENSE", "GND")}) == []
+    assert codes(parts | {"R2": two("100k", "SENSE", "GND")}) == codes(parts) == ["logic_level"]
+
+
+@pytest.mark.parametrize("value,found", [("SMBJ15A", []), ("SMBJ5.0A", ["clamp_too_low"])])
+def test_clamp_stands_off_the_supply_it_protects(value, found):
+    clamp = part(value, "Device:D_Zener", K=("12V_RAW", "passive"), A=("GND", "passive"))
+    assert codes({"D1": clamp}, {"rails": {"12V_RAW": [11.4, 12.6]}}) == found
+
+
 def test_each_supply_input_needs_a_small_capacitor():
     chip = part("X", VCC=("+5V", "power_in"), AVCC=("+5V", "power_in"))
     parts = {"U1": chip, "C1": two("10uF", "+5V", "GND"), "C2": two("100nF", "+5V", "GND")}

@@ -27,10 +27,11 @@ class Layout:
     def at(self, spot):
         return (spot.x - self.left) / MM, (spot.y - self.top) / MM
 
-    def gap(self, ref, net, others):
-        """Farthest pad of ref on a net from its nearest partner: (mm, pad)."""
+    def gap(self, ref, net, others, kind=""):
+        """Farthest pad of ref on a net, of one kind of pin when given, from its nearest partner: (mm, pad)."""
         ends = [p.GetPosition() for other in others for p in self.pads(other, net)]
-        gaps = [(min(distance(p.GetPosition(), end) for end in ends), p) for p in self.pads(ref, net) if ends]
+        gaps = [(min(distance(p.GetPosition(), end) for end in ends), p) for p in self.pads(ref, net)
+                if ends and p.GetPinType().startswith(kind)]
         return max(gaps, key=lambda g: g[0], default=(0, None))
 
 
@@ -38,7 +39,7 @@ def far_parts(b):
     c = b.design
     for ref in c.of("U"):
         for net in {p["net"] for p in c.parts[ref]["pins"].values() if p["type"] == "power_in"}:
-            mm, pad = b.gap(ref, net, c.capacitors(net)) if not is_ground(net) else (0, None)
+            mm, pad = b.gap(ref, net, c.capacitors(net), "power_in") if not is_ground(net) else (0, None)
             if mm > 5:
                 yield finding("warning", "decoupling_far", f"{ref} pin {pad.GetNumber()} is {mm:.1f} mm from the "
                               f"nearest capacitor on {net}", [ref], [net], b.at(pad.GetPosition()),

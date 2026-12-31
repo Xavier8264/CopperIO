@@ -158,6 +158,12 @@ def board_netlist(board):
                  for p in fp.Pads() if p.GetNumber()}} for fp in board.GetFootprints()}
 
 
+def kind_of(ref, part):
+    """The reference's letters, or R, C or L when the symbol is one, so that a shunt RS1 is a resistor."""
+    plain = re.fullmatch(r"Device:([RCL])(_US|_Small|_Small_US|_Polarized\w*|_Iron\w*|_Ferrite\w*)?", part["symbol"])
+    return plain[1] if plain else re.match(r"[A-Za-z]*", ref)[0].upper()
+
+
 def nets_of(parts):
     nets = {}
     for ref, part in parts.items():
