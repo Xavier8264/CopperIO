@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from . import signals
-from .evidence import proven
+from .evidence import proven, silent
 from .kicad import finding, is_ground, nets_of, number, pins_named
 from .parts import split_name
 
@@ -455,6 +455,7 @@ def unverified(c, spec):
     lists = {"No rules from the datasheet, so what the chip itself asks for was not checked; add them to the spec's "
              "chips": unruled,
              "Chip rules whose quote was not found": unquoted,
+             "The quote is in the document but does not hold the number; quote the words that do": silent(spec),
              "No order number, so the real part is unknown": unordered,
              "No voltage rating, so stress was not checked": unrated,
              "Supply voltage unknown; add it to the spec's sources or regulators": sorted(

@@ -45,7 +45,38 @@ def quoted(home, source, page, quote):
         return False
 
 
+def numbers(value):
+    if isinstance(value, (dict, list)):
+        return [n for inner in (value.values() if isinstance(value, dict) else value) for n in numbers(inner)]
+    return [abs(value)] if isinstance(value, (int, float)) and value else []
+
+
+def states(quote, value, margin=1):
+    """Whether the quoted words hold every number in the value, in any unit from pico to giga or in percent. With a margin
+    of 0.9 a number may be up to 10 % below the one written."""
+    written = [float(n) for n in re.findall(r"\d+(?:\.\d+)?|\.\d+", quote or "")]
+    scales = (0.01, *(1000.0 ** power for power in range(-4, 4)))
+    return all(any(margin - 1e-9 <= n / (w * scale) <= 1 + 1e-9 for w in written if w for scale in scales) for n in numbers(value))
+
+
+def stated(node, path):
+    """The value at a dotted path whose keys, such as U1.VDD, can hold dots themselves."""
+    if not path or not isinstance(node, dict):
+        return node
+    key = next((k for k in node if f"{path}.".startswith(f"{k}.")), None)
+    return None if key is None else stated(node[key], path[len(key) + 1:])
+
+
+def silent(spec):
+    """Keys of the spec, and chip rules, whose quote is in the document but does not hold their number."""
+    return [key for key, claim in spec.get("evidence", {}).items() if isinstance(claim, dict) and claim.get("found")
+            and not states(claim.get("quote"), stated(spec, key))] + [
+        f"{ref}.{rule['pin']} {rule['need']}" for ref, rules in spec.get("chips", {}).items() for rule in rules or ()
+        if rule.get("found") and "need" in rule and not (states(rule.get("quote"), [rule.get("ohms"), rule.get("range")])
+                                                         and states(rule.get("quote"), rule.get("least"), 0.9))]
+
+
 def proven(spec):
-    """Keys of the spec whose evidence is the user's word or a quote that was found."""
+    """Keys of the spec whose evidence is the user's word or a quote that was found and holds the number."""
     return {key for key, claim in spec.get("evidence", {}).items()
-            if claim == "the user" or isinstance(claim, dict) and claim.get("found")}
+            if claim == "the user" or isinstance(claim, dict) and claim.get("found")} - set(silent(spec))
