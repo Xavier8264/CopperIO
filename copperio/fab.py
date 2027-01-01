@@ -20,7 +20,7 @@ from PIL import ImageOps
 
 from .checks import signed
 from .history import project_files, version_of
-from .kicad import FABS, MAJOR, MM, Project, add_shape, fill_zones, net_count, outline, pcbnew, rectangles, run, size_mm
+from .kicad import FABS, MAJOR, MM, Project, add_shape, by_hand, fill_zones, net_count, outline, pcbnew, rectangles, run, size_mm
 from .parts import library_pads
 
 ORDER = {
@@ -65,6 +65,7 @@ def mount(footprint):
 
 
 def bom_lines(home, board, copies=1):
+    """The lines the factory fits, and those the user solders."""
     shapes = {f.GetReference(): f for f in fitted(board) if not f.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_BOM}
     groups = {}
     for ref, part in home.netlist().items():
@@ -72,9 +73,10 @@ def bom_lines(home, board, copies=1):
             fields = {k: part["fields"].get(k, "") for k in ("LCSC", "MPN", "Manufacturer")}
             line = {"value": part["value"], "package": part["footprint"].split(":")[-1], **fields,
                     "mount": mount(shapes[ref])}
-            groups.setdefault(tuple(line.items()), []).extend(copy_name(ref, i) for i in range(copies))
-    return [dict(key) | {"refs": ",".join(refs), "quantity": len(refs), "line": i}
-            for i, (key, refs) in enumerate(groups.items(), 1)]
+            groups.setdefault(by_hand(part), {}).setdefault(tuple(line.items()), []).extend(
+                copy_name(ref, i) for i in range(copies))
+    return [[dict(key) | {"refs": ",".join(refs), "quantity": len(refs), "line": i}
+             for i, (key, refs) in enumerate(groups.get(hand, {}).items(), 1)] for hand in (False, True)]
 
 
 def copy_name(ref, index):
@@ -117,9 +119,11 @@ def placements(home, board, factory):
     """Rows of designator, x, y, side, rotation, and what is unsure about them. For JLCPCB each part is put where the
     factory's drawing of it fits the pads; without a drawing it goes by KiCad's angle, through-hole parts by the middle
     of their pads. A 'FT Rotation Offset' field overrides the angle."""
+    netlist = home.netlist()
+    hand = {ref for ref, part in netlist.items() if by_hand(part)}
     parts = [part for part in fitted(board) if not part.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_POS_FILES
-             and not (factory == "pcbway" and mount(part) == "THT")]
-    codes = {ref: part["fields"].get("LCSC", "") for ref, part in home.netlist().items()}
+             and part.GetReference() not in hand and not (factory == "pcbway" and mount(part) == "THT")]
+    codes = {ref: part["fields"].get("LCSC", "") for ref, part in netlist.items()}
     drawings = {}
     if factory == "jlcpcb":
         wanted = sorted({codes.get(part.GetReference(), "") for part in parts} - {""})
@@ -238,7 +242,8 @@ def export_factory(project: str, factory: str = "") -> dict:
     """Write every file needed to order the board into output/fab, and one zip for the factory (jlcpcb or pcbway;
     defaults to the spec's fab). Covers Gerbers, drills, BOM, pick and place, IPC-2581, ODB++, test netlist, drawings,
     stack-up, stencil, STEP, GLB, DXF, KiCad project, schematic and reports. While draft_because is not empty the zip
-    is named DRAFT and must not be ordered from. The answer says what to order the board as and how to upload it."""
+    is named DRAFT and must not be ordered from. The answer says what to order the board as, how to upload it, and which
+    parts the user has to buy and solder."""
     home = Project(project)
     factory = factory or home.spec.get("fab", "jlcpcb")
     order, board, out = ORDER[factory], home.load(), home.out / "fab"
@@ -252,7 +257,7 @@ def export_factory(project: str, factory: str = "") -> dict:
     write_csv(bare / "stackup.csv", [[layer.get(k, "") for k in ("Name", "Type", "Material", "Thickness", "Color")]
                                      for layer in job["MaterialStackup"]],
               ["Name", "Type", "Material", "Thickness mm", "Color"])
-    lines, (spots, unsure) = bom_lines(home, board), placements(home, board, factory)
+    (lines, hand), (spots, unsure) = bom_lines(home, board), placements(home, board, factory)
     write_bom(out / "bom.csv", lines, factory)
     write_placements(out / "cpl.csv", spots)
     for style in BOMS:
@@ -292,7 +297,7 @@ def export_factory(project: str, factory: str = "") -> dict:
     return {"zip": str(target), "folder": str(out), "draft_because": draft,
             f"parts_without_{key}": [line["refs"] for line in lines if not line[key]],
             "factory_cannot_make": beyond(FABS[factory], facts), "order_as": facts, "order_at": order["site"],
-            "how_to_upload": order["steps"], "parts_placed": len(spots),
+            "how_to_upload": order["steps"], "parts_placed": len(spots), "buy_and_solder_by_hand": hand,
             "unverified": [*unsure, "part rotations: compare each polarised part with the factory's placement preview"]}
 
 
@@ -374,7 +379,7 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
         if not tab_places(board, outline(board).BBox(), True):
             raise ValueError("Parts fill every edge, so there is no place for panel tabs; ask the factory to panel it")
     shape = outline(board)
-    lines, (spots, unsure) = bom_lines(home, board, rows * cols), placements(home, board, factory)
+    (lines, hand), (spots, unsure) = bom_lines(home, board, rows * cols), placements(home, board, factory)
     box = shape.BBox()
     width, height, gap, rail = box.GetWidth(), box.GetHeight(), 0 if score else 2 * MM, round(rail_mm * MM)
     if score and shape.Outline(0).Area() < 0.999 * width * height:
@@ -480,7 +485,8 @@ def panelize(project: str, rows: int = 2, cols: int = 2, method: str = "mousebit
     if over:
         notes.append(f"{', '.join(over)} reach past the board edge and may hit the next board")
     return {"folder": str(out), "board": str(pcb), "boards": rows * cols, "size_mm": size,
-            "layers": job["GeneralSpecs"]["LayerNumber"], "notes": notes, "unverified": unsure}
+            "layers": job["GeneralSpecs"]["LayerNumber"], "notes": notes, "buy_and_solder_by_hand": hand,
+            "unverified": unsure}
 
 
 def view(project: str, what: str = "3d", side: str = "top", page: int = 1, version: int = 0) -> Path:

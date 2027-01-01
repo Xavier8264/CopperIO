@@ -6,7 +6,10 @@ import pytest
 
 from copperio import fab, parts
 from copperio.kicad import FABS, Project, fill_zones, outline, pcbnew, run
+from copperio.layout import place
 from copperio.parts import footprint
+from copperio.schematic import schematic
+from copperio.sim import electrical
 
 UNSIGNED = "the board is not signed off; approve the release step"
 
@@ -102,6 +105,32 @@ def test_factory_zip_is_complete(project):
     assert {"gtl", "gbl", "gts", "gbs", "gto", "gbo", "gm1", "drl", "xml", "ipc", "pdf", "step", "glb",
             "dxf"} <= kinds
     assert {"fab/bom.csv", "fab/cpl.csv", "fab/gerbers.zip", "fab/product/kicad.zip"} <= names
+
+
+def test_hand_soldered_part_is_simulated_but_not_ordered(tmp_path):
+    project = str(tmp_path / "remote.kicad_pro")
+    (tmp_path / "copperio.json").write_text(json.dumps(
+        {"sources": {"BT1.1": {"volts": 3.0, "ohms": 0.4, "full": 3.2, "empty": 1.8}}}))
+    header = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+    circuit = {"BT1": {"symbol": "Device:Battery_Cell", "value": "2xAAA", "footprint": header},
+               "J1": {"symbol": "Connector_Generic:Conn_01x02", "value": "Out", "footprint": header},
+               "R1": {"symbol": "Device:R", "value": "100", "footprint": "0603"}}
+    benches = (electrical.simulate_power, electrical.simulate_circuit)
+    schematic(project, circuit, {"VBAT": ["BT1.1", "J1.1", "R1.1"], "GND": ["BT1.2", "J1.2", "R1.2"]})
+    placed = [bench(project) for bench in benches]
+    schematic(project, {"BT1": {"hand": True}}, {}, merge=True)
+    assert [bench(project) for bench in benches] == placed
+    place(project, {"size": [40, 30]})
+    found = fab.export_factory(project)
+    assert [line["refs"] for line in found["buy_and_solder_by_hand"]] == ["BT1"]
+    assert {row["Designator"] for row in rows(tmp_path / "output/fab/cpl.csv")} == {"J1", "R1"}
+    assert {row["Designator"] for row in rows(tmp_path / "output/fab/bom.csv")} == {"J1", "R1"}
+    with pytest.raises(ValueError, match="BT1 is both hand"):
+        schematic(project, {"BT1": {"dnp": True}}, {}, merge=True)
+    schematic(project, {"BT1": {"hand": False, "dnp": True}}, {}, merge=True)
+    for bench in benches:
+        with pytest.raises(ValueError, match=r"BT1 is marked do not place \(dnp\)"):
+            bench(project)
 
 
 def test_signed_board_is_no_draft(project, monkeypatch):
