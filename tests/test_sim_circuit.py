@@ -205,6 +205,15 @@ def test_charging_and_negative_sources_do_not_fight(board):
     assert codes(electrical.simulate_power(path)) == ["battery_life_unknown"]
 
 
+@pytest.mark.parametrize("second,most,found", [(None, 1, []), (None, 0.1, ["regulator_overload"]), (-12.5, 1, ["sources_fight"] * 2)])
+def test_negative_regulator(board, second, most, found):
+    parts = {"J1": part("Conn", "=-15V =GND"), "U1": part("LM7912", "GND:power_in=GND VI:power_in=-15V VO:power_out=-12V"),
+             "R1": part("100", "=-12V =GND", "", "2512"), "J2": part("Conn", "=-12V =GND")}
+    path = board(parts, sources={"J1.1": -15, "J2.1": second}, regulators={"U1": {"max": most, "dropout": 1.1}},
+                 parts={"R1": {"watts": 2}})
+    assert codes(electrical.simulate_circuit(path)) == codes(electrical.simulate_power(path)) == found
+
+
 def test_one_chip_with_two_outputs(board):
     parts = {"J1": J5V, "U1": part("PMIC", "IN:power_in=+5V SW1=SW1 LDO:power_out=+1V8 GND:power_in=GND"),
              "L1": part("1uH", "=SW1 =+3V3"), "U2": load(), "U3": load("+1V8")}
