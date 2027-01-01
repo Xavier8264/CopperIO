@@ -32,6 +32,15 @@ def flow(solution, ref, net):
     return float(solution.amps.get((ref, net), [0])[-1].real)
 
 
+def spot(circuit, ref, net):
+    return f"{ref}.{next(pin for part, pin in circuit.nets[net] if part == ref)}"
+
+
+def rivals(circuit, ref, net):
+    """The other sources wired straight to this one's net."""
+    return [other for other, place in circuit.sources if place == net and other != ref]
+
+
 def rail_faults(circuit, op):
     for net, (low, high) in rails(circuit).items():
         volts = last(op, net)
@@ -54,7 +63,7 @@ def rail_faults(circuit, op):
             if volts < low and not maker.get("switching") and supply < need:
                 message += f"; {ref} needs {need:.3g} V in and gets {supply:.3g} V"
                 fix = f"Raise {maker['input']} above {need:.3g} V, or use a regulator with less dropout."
-                attempt = {"sources": {f"{r}.{next(p for q, p in circuit.nets[n] if q == r)}": round(need + 0.1, 2)
+                attempt = {"sources": {spot(circuit, r, n): round(need + 0.1, 2)
                                        for (r, n) in circuit.sources if n == maker["input"]}}
             elif volts > high or volts > 0.2 * low:
                 fix = f"Check the feedback divider of {ref}."
@@ -79,11 +88,14 @@ def regulator_faults(circuit, op):
         yield finding("warning", "enable_floating", f"The enable pin of {ref} is not driven; simulated as on", [ref], [net],
                       fix="Tie it to its input unless the datasheet names an internal pull-up.")
     for (ref, net), source in circuit.sources.items():
-        amps = -flow(op, ref, net)
+        amps = -flow(op, ref, net) * np.sign(source["volts"])
         limit = source.get("amps") or (0.5 if "USB" in circuit.parts[ref]["value"].upper() else None)
         if limit and amps > limit:
             yield finding("error", "source_overload", f"The board draws {amps:.3g} A from {ref}, which supplies {limit} A",
                           [ref], [net], fix="Use a stronger supply or lower the load.")
+        if amps < -1e-3 and ("empty" not in source or rivals(circuit, ref, net)):  # a battery may have a charger
+            yield finding("error", "sources_fight", f"Another source pushes {-amps:.3g} A into {ref}", [ref], [net],
+                          fix="Separate the two sources with a diode or a power switch.")
 
 
 def part_faults(circuit, op):
@@ -201,7 +213,8 @@ def simulate_circuit(project: str, load: str = "typical", test: str = "start-up"
 def simulate_power(project: str, load: str = "typical", changes: dict | None = None) -> dict:
     """Where the power goes, from each source through its regulators to every load, and how long the battery lasts.
     A battery is a source with full and empty volts, such as {"BT1.1": {"volts": 3.7, "full": 4.2, "empty": 3.0}},
-    and battery_mah. missing lists numbers the board does not state; load and changes work as in simulate_circuit."""
+    and battery_mah; its figures are left out while another source feeds its rail or charges it.
+    missing lists numbers the board does not state; load and changes work as in simulate_circuit."""
     circuit = Circuit(project, load, changes)
     battery = next((s for s in circuit.sources.values() if "empty" in s), None)
     analyses = ["op"]
@@ -230,6 +243,14 @@ def simulate_power(project: str, load: str = "typical", changes: dict | None = N
     if battery:
         (ref, net), run = next(k for k, s in circuit.sources.items() if s is battery), drain[0]
         amps, cutoff = -run.amps[ref, net], empty
+        others = rivals(circuit, ref, net)
+        if others or amps.min() <= 0:
+            reason = f"{' and '.join(others)} also feeds {net}" if others else f"other sources push current into {ref}"
+            unplug = {spot(circuit, r, n): None for r, n in circuit.sources if r in others or not others and r != ref}
+            faults.append(fault({"sources": unplug}, severity="warning", code="battery_life_unknown",
+                                message=f"Battery life is left out: {reason}", refs=[ref, *others], nets=[net],
+                                fix="Run again with the other sources unplugged (null)."))
+            return result | circuit.verdict(faults)
         for rail, (low, high) in rails(circuit).items():
             bad = np.flatnonzero((run.volts[rail] < low) | (run.volts[rail] > high))
             if rail != net and low <= run.volts[rail][-1] <= high and len(bad) and run.x[bad[-1]] >= cutoff:
@@ -240,7 +261,7 @@ def simulate_power(project: str, load: str = "typical", changes: dict | None = N
         capacity = circuit.spec.get("battery_mah") or circuit.ask("battery_mah", "What is the battery's capacity, in mAh?")
         drawn = float(amps.mean())
         result["battery"] = {"average_amps": round3(drawn), "lowest_working_volts": round3(cutoff)} | (
-            {"hours": round3(capacity / 1000 / drawn)} if capacity and drawn > 0 else {})
+            {"hours": round3(capacity / 1000 / drawn)} if capacity else {})
     elif any(re.match(r"BT\d", ref) for ref, _ in circuit.sources):
         circuit.ask("sources", "At what voltages is the battery full and empty? Give the source volts, full and empty.")
     return result | circuit.verdict(faults)

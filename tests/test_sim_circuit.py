@@ -180,6 +180,31 @@ def test_boost_and_battery_life(board, sync, volts):
     assert power["hottest"]["U2"] == pytest.approx(volts * 0.2, rel=0.01)
 
 
+@pytest.mark.parametrize("second,circuit,power", [
+    (None, [], []), (3.0, [], ["battery_life_unknown"]),
+    (2.4, ["sources_fight"], ["battery_life_unknown", "sources_fight"])])
+def test_battery_sharing_its_rail_with_another_source(board, second, circuit, power):
+    parts = {"BT1": part("CR2032", "=VBAT =GND"), "R1": part("100", "=VBAT =GND"), "J1": part("Conn", "=VBAT =GND")}
+    path = board(parts, sources={"BT1.1": {"volts": 3.0, "ohms": 0.4, "full": 3.2, "empty": 1.8}, "J1.1": second},
+                 battery_mah=1000)
+    assert codes(electrical.simulate_circuit(path)) == circuit
+    result = electrical.simulate_power(path)
+    assert codes(result) == power and ("battery" in result) == (second is None)
+    if second:
+        unplug = next(f["try"] for f in result["findings"] if f["code"] == "battery_life_unknown")
+        result = electrical.simulate_power(path, changes=unplug)
+    assert result["battery"]["average_amps"] == pytest.approx(0.0249, rel=2e-3)
+    assert result["battery"]["hours"] == pytest.approx(40.16, rel=1e-3)
+
+
+def test_charging_and_negative_sources_do_not_fight(board):
+    parts = {"J1": J5V, "R1": part("10", "=+5V =VBAT", "Device:R", "2512"), "BT1": part("LiPo", "=VBAT =GND"),
+             "J2": part("Conn", "=-12V =GND"), "R2": part("1k", "=-12V =GND")}
+    path = board(parts, sources={"J1.1": 5, "BT1.1": {"volts": 3.7, "full": 4.2, "empty": 3.0}, "J2.1": -12})
+    assert codes(electrical.simulate_circuit(path)) == []
+    assert codes(electrical.simulate_power(path)) == ["battery_life_unknown"]
+
+
 def test_one_chip_with_two_outputs(board):
     parts = {"J1": J5V, "U1": part("PMIC", "IN:power_in=+5V SW1=SW1 LDO:power_out=+1V8 GND:power_in=GND"),
              "L1": part("1uH", "=SW1 =+3V3"), "U2": load(), "U3": load("+1V8")}
