@@ -197,6 +197,19 @@ def test_clean_board_has_no_errors_and_factories_differ(board):
     assert {f["basis"] for f in result["findings"]} <= {checks.FABS["pcbway"]["limits"]["source"]}
 
 
+def test_silkscreen_counts_near_a_pad_and_not_over_a_zone(board):
+    def found(x, top, bottom):
+        line = (f'(gr_line (start {x} {top}) (end {x} {bottom}) (stroke (width 0.15) (type solid)) '
+                '(layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000001"))')
+        board.pcb.write_text(f"{drawn.rstrip()[:-1]}{line}\n)", encoding="utf-8")
+        return [f["message"] for f in checks.check(str(board.dir), only=["fab"], limit=999)["findings"]
+                if "Segment on F.Silkscreen" in f["message"]]
+    drawn = board.pcb.read_text(encoding="utf-8")
+    assert found(101, 120, 125) == []
+    near, = found(108.805, 106.04, 106.58)
+    assert "jlcpcb limit clearance 0.1500 mm; actual 0.1000 mm" in near and "Pad 1 [CC1] of R1" in near
+
+
 def test_a_check_that_cannot_run_is_never_a_pass(board, monkeypatch):
     def broken(home):
         raise RuntimeError("no kicad-cli")
