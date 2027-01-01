@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from .evidence import squeeze, words
-from .kicad import MM, Project, Quoted, child, children, dump, parse, pcbnew, share, size_mm
+from .kicad import MM, Project, Quoted, by_hand, child, children, dump, parse, pcbnew, share, size_mm
 
 CATALOG = "https://jlcsearch.tscircuit.com/api/search"
 LIBRARY = "https://easyeda.com/api/products/{}/components?version=6.4.19.5"
@@ -78,27 +78,28 @@ def search_parts(query: str, limit: int = 8, basic_only: bool = False) -> list[d
 
 def bom(project: str, boards: int = 5) -> dict:
     """Bill of materials grouped by part, priced live for a number of boards. Parts carry their LCSC number
-    in a field called LCSC. Reports what is missing, short or unknown."""
+    in a field called LCSC. by_hand marks lines the user buys and solders. Reports what is missing, short or unknown."""
     groups = {}
     for ref, part in Project(project).netlist().items():
         if part["dnp"] or part["fields"].get("exclude_from_bom") == "yes":
             continue
-        key = (part["value"], part["footprint"], part["fields"].get("LCSC", ""))
+        key = (part["value"], part["footprint"], part["fields"].get("LCSC", ""), by_hand(part))
         groups.setdefault(key, []).append(ref)
     codes = sorted({key[2] for key in groups if key[2]})
     with ThreadPoolExecutor(8) as pool:
         offers = {code: next((p for p in found if p["sku"] == code), None)
                   for code, found in zip(codes, pool.map(lambda code: jlc(code, 5), codes))}
     lines, problems, cost = [], [], 0
-    for (value, footprint, code), refs in groups.items():
+    for (value, footprint, code, hand), refs in groups.items():
         offer, need = offers.get(code), len(refs) * boards
-        line = {"refs": sorted(refs), "value": value, "footprint": footprint, "lcsc": code, "quantity": need}
+        line = {"refs": sorted(refs), "value": value, "footprint": footprint, "lcsc": code, "quantity": need,
+                "by_hand": hand}
         if offer:
             line |= {k: offer[k] for k in ("mpn", "package", "stock", "price", "basic", "description")}
             cost += need * (offer["price"] or 0)
             if offer["stock"] < need:
                 problems.append(f"{', '.join(refs)}: {code} has {offer['stock']} in stock, {need} needed")
-        else:
+        elif code or not hand:
             problems.append(f"{', '.join(refs)}: " + (f"{code} not found" if code else "no LCSC part number"))
         lines.append(line)
     return {"lines": lines, "parts_cost_usd": round(cost, 2), "boards": boards, "problems": problems}

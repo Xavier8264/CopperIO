@@ -164,6 +164,11 @@ def kind_of(ref, part):
     return plain[1] if plain else re.match(r"[A-Za-z]*", ref)[0].upper()
 
 
+def by_hand(part):
+    """Whether the user solders this part, so that the factory leaves it out."""
+    return part["fields"].get("Hand", "").lower() in ("true", "yes", "1")
+
+
 def nets_of(parts):
     nets = {}
     for ref, part in parts.items():

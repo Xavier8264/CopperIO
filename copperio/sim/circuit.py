@@ -58,7 +58,8 @@ class Circuit:
         self.project = Project(project)
         self.spec = merged(self.project.spec, changes or {})
         self.full = load == "full"
-        self.parts = {ref: p for ref, p in self.project.netlist().items() if not p["dnp"]}
+        netlist = self.project.netlist()
+        self.parts = {ref: p for ref, p in netlist.items() if not p["dnp"]}
         self.nets = nets_of(self.parts)
         grounds = [n for n in self.nets if is_ground(n)]
         if not grounds:
@@ -70,6 +71,10 @@ class Circuit:
         self.driven, self.done, self.leds, self.floating_enables = {self.ground}, set(), [], []
         self.left_out = []
         named = {*self.spec.get("regulators", {}), *self.spec.get("values", {}), *self.spec.get("closed", [])}
+        stated = {key.partition(".")[0] for kind in ("sources", "pins", "loads") for key in self.spec.get(kind, {})}
+        if off := sorted((named | stated) & (netlist.keys() - self.parts.keys())):
+            raise ValueError(f"{', '.join(off)} {'are' if len(off) > 1 else 'is'} marked do not place (dnp), so not "
+                             "simulated. Mark a part that you solder by hand as hand instead of dnp")
         if named - self.parts.keys():
             raise ValueError(f"Not in the circuit: {', '.join(sorted(named - self.parts.keys()))}")
         self.stated = {kind: {self.locate(key): v for key, v in self.spec.get(kind, {}).items()}

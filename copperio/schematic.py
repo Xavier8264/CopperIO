@@ -7,7 +7,7 @@ from .parts import effects, full_footprint, pins, symbol
 
 GRID = 2.54
 CHAR = 1.1
-FIELDS = {"lcsc": "LCSC", "mpn": "MPN", "datasheet": "Datasheet", "near": "Near", "block": "Block"}
+FIELDS = {"lcsc": "LCSC", "mpn": "MPN", "datasheet": "Datasheet", "near": "Near", "block": "Block", "hand": "Hand"}
 
 
 def snap(value):
@@ -48,7 +48,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
     """Draw the schematic and save it as KiCad's.
     parts: {"U1": {"symbol": "Lib:Name", "value", "footprint": "Lib:Name" or "0402" for R, C, L and LED
     (the symbol's own when left out), "lcsc", "mpn", "datasheet": url, "block": sheet area it belongs to,
-    "near": "U2.VDD" for a part that must sit by a pin, "dnp"}}.
+    "near": "U2.VDD" for a part that must sit by a pin, "hand": true for a part the user solders, which the factory
+    leaves out, "dnp": true for one that is left off the board and out of every simulation}}.
     nets: {"GND": ["U1.GND", "C1.2"]}, pins by number or by name (a name takes every pin called that).
     no_connect: pins left open on purpose. powered: nets fed from off the board, ground included.
     merge: change the present schematic instead; a null part is removed, a net given replaces that net, and its
@@ -68,6 +69,8 @@ def schematic(project: str, parts: dict, nets: dict, no_connect: list[str] | Non
         old_nets = {n: [p for p in ps if p.split(".")[0] not in gone] for n, ps in old_nets.items()}
     symbols, library, facts, default = {}, {}, {}, {}
     for ref, part in parts.items():
+        if part.get("hand") and part.get("dnp"):
+            raise ValueError(f"{ref} is both hand (soldered by the user) and dnp (left off the board); set one to false")
         name = part["symbol"]
         if name not in symbols:
             node = symbol(name, project)
