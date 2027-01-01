@@ -19,6 +19,7 @@ from copperio.silkscreen import silkscreen
 from copperio.spec import record, spec
 
 SENSOR = json.loads((Path(__file__).parents[1] / "examples/sensor.json").read_text())
+PLAN = json.loads((Path(__file__).parents[1] / "examples/sensor-plan.json").read_text())
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path d="M0 0H20V10H0Z M5 2H15V8H5Z"/></svg>'
 
 
@@ -185,10 +186,10 @@ def test_merge_does_not_hide_a_pin_left_open_by_mistake(tmp_path):
 
 def test_each_step_waits_for_the_one_before(tmp_path):
     project = str(tmp_path / "x.kicad_pro")
-    spec(project, {"brief": "sensor"})
+    record(project, {"plan": PLAN})
     with pytest.raises(PermissionError):
         steps.allow("schematic", project)
-    assert steps.approve(project, "spec")["approved"]
+    assert steps.approve(project, "plan")["approved"]
     steps.allow("schematic", project)
     schematic(project, **SENSOR)
     with pytest.raises(PermissionError):
@@ -202,6 +203,8 @@ def test_each_step_waits_for_the_one_before(tmp_path):
 
 def test_a_step_with_errors_cannot_be_approved(tmp_path):
     project = str(tmp_path / "x.kicad_pro")
+    record(project, {"plan": PLAN})
+    steps.approve(project, "plan")
     schematic(project, SENSOR["parts"], SENSOR["nets"], powered=["VBUS", "GND"])
     result = steps.approve(project, "schematic")
     assert not result["approved"] and result["findings"]
@@ -210,6 +213,10 @@ def test_a_step_with_errors_cannot_be_approved(tmp_path):
 def test_autopilot_stops_at_an_error(tmp_path):
     project = str(tmp_path / "x.kicad_pro")
     steps.approve(project, "autopilot")
+    record(project, {"plan": PLAN})
+    with pytest.raises(PermissionError, match="plan"):
+        steps.allow("schematic", project)
+    steps.approve(project, "plan")
     schematic(project, SENSOR["parts"], SENSOR["nets"], powered=["VBUS", "GND"])
     with pytest.raises(PermissionError, match="has errors"):
         steps.allow("place", project)

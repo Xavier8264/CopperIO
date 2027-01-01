@@ -11,13 +11,15 @@ from mcp.server.mcpserver import AcceptedElicitation, Context, Elicit, Elicitati
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from . import (case, checks, fab, firmware, history, importer, improve, layout, parts, router, schematic, silkscreen, sim, spec,
-               steps)
+from . import (case, checks, fab, firmware, history, importer, improve, layout, parts, plan, router, schematic, silkscreen,
+               sim, spec, steps)
 from .kicad import Project
 
-MODULES = (spec, parts, schematic, layout, router, improve, silkscreen, checks, sim, fab, importer, history, case, firmware, steps)
+MODULES = (plan, spec, parts, schematic, layout, router, improve, silkscreen, checks, sim, fab, importer, history,
+           case, firmware, steps)
 TOOLS = {tool.__name__: tool for module in MODULES for tool in module.TOOLS if tool is not checks.sign_off}
-CHANGES = {"spec", "create_part", "schematic", "place", "route", "improve", "silkscreen", "make_case", "make_firmware"}
+CHANGES = {"plan", "spec", "create_part", "schematic", "place", "route", "improve", "silkscreen", "make_case",
+           "make_firmware"}
 GUIDE = (Path(__file__).parent / "guide.md").read_text(encoding="utf-8")
 
 
@@ -50,7 +52,7 @@ def for_server(name, tool):
 def ask(project: str, step: str, ctx: Context):
     """Put the question to the user, not the assistant, wherever the client can."""
     if can_ask(ctx):
-        return Elicit(f"Approve {step} for {Project(project).name}?", Consent)
+        return Elicit(steps.question(project, step), Consent)
     return Consent(approve=True)
 
 

@@ -1,0 +1,32 @@
+{
+ "brief": "A small weather sensor that reads temperature, humidity and air pressure.",
+ "size_mm": [45, 32],
+ "boxes": {
+  "Power": {"does": "Runs the board from any USB-C charger", "by": "the user"},
+  "Processor": {"does": "Reads the sensor and runs your program", "by": "Something has to read the sensor"},
+  "Sensor": {"does": "Measures temperature, humidity and air pressure", "by": "the user"},
+  "Light": {"does": "Blinks when a reading is taken", "by": "Shows at a glance that it works"}
+ },
+ "links": [
+  {"from": "Power", "to": "Processor", "power": "3.3 V"},
+  {"from": "Power", "to": "Sensor", "power": "3.3 V"},
+  {"from": "Sensor", "to": "Processor", "signal": "readings"},
+  {"from": "Processor", "to": "Light", "signal": "on and off"}
+ ],
+ "behavior": [
+  {"says": "Without the charger everything is off, as there is no battery.", "by": "You want it on a shelf near a socket",
+   "without": ["Power"], "off": ["Processor", "Sensor"]},
+  {"says": "After a power cut it starts measuring again by itself.", "by": "Nobody may be there to restart it"}
+ ],
+ "questions": {
+  "power": {"ask": "What powers it?", "answer": "A USB-C phone charger, always plugged in", "by": "the user"},
+  "connects": {"ask": "What plugs into it?", "answer": "The charger, and a programming cable once", "by": "the user"},
+  "control": {"ask": "How will you read it, now and later?", "answer": "Over the programming plug for now", "by": "the user",
+              "box": "Processor", "options": ["Programming plug: cheapest", "Wi-Fi: on your phone, for a few dollars more"]},
+  "stops": {"ask": "What should happen after a power cut?", "answer": "Start again", "by": "Nobody may be there"},
+  "effort": {"ask": "How often does it measure?", "answer": "Once a minute", "by": "Weather changes slowly"},
+  "place": {"ask": "Where will it live?", "answer": "On a shelf indoors", "by": "the user"},
+  "budget": {"ask": "How many, and will you solder?", "answer": "Five, fully assembled", "by": "the user"},
+  "keep": {"ask": "Must it work with anything you already have?", "answer": "No", "by": "the user"}
+ }
+}

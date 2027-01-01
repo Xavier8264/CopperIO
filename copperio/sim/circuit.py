@@ -444,11 +444,12 @@ class Circuit:
             self.driven.add(trio["out"]["net"])
 
     def supplies(self):
-        """Stated sources, else each connector pin on a net whose name states a voltage nothing on the board makes."""
+        """Stated sources, else each connector pin on a net whose name states a voltage nothing on the board makes.
+        A source that is None is unplugged."""
         made = {r["output"] for r in self.regulators} | {i["net"] for p in self.parts.values()
                                                          for i in p["pins"].values() if i["type"] == "power_out"}
-        found = dict(self.stated["sources"])
-        if not found:
+        found = {spot: supply for spot, supply in self.stated["sources"].items() if supply is not None}
+        if not self.stated["sources"]:
             for net, pins in self.nets.items():
                 holders = [ref for ref, _ in pins if re.match(r"(J|P|CN|X|USB|BT|CON)\d", ref)]
                 if holders and net not in made and not is_ground(net):

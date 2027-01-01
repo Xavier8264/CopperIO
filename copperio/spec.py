@@ -1,4 +1,4 @@
-"""What the board must do, and the numbers its files cannot state."""
+"""The numbers and choices that the board's files cannot state."""
 import json
 
 from .circuit import NEEDS
@@ -6,7 +6,7 @@ from .evidence import quoted
 from .kicad import Project
 
 
-RESERVED = {"approved", "autopilot", "signed", "review", "dismissed", "imported"}
+RESERVED = {"plan", "approved", "autopilot", "signed", "review", "dismissed", "imported"}
 
 
 def record(project, changes):
@@ -20,7 +20,7 @@ def record(project, changes):
 
 def spec(project: str, changes: dict | None = None) -> dict:
     """Read the board's spec (copperio.json), or merge changes into it; null removes a key. Keys:
-    brief, requirements: [text], assumptions: [text], fab: jlcpcb|pcbway,
+    requirements: [text], assumptions: [text] for what an engineer should know beyond the plan, fab: jlcpcb|pcbway,
     sources: {"J1.VBUS": volts or {"volts", "amps": its limit, "ohms", "full", "empty": battery volts}}, battery_mah,
     loads: {"U2.VDD": amps or {"typical", "full"}}, rails: {"+3V3": [min, max]} where 5% is not the plan,
     regulators: {"U1": {"input": pin, "output": pin, "volts", "dropout", "max": amps, "vref", "efficiency"?: 0-1 for a
