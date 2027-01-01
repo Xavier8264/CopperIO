@@ -31,6 +31,7 @@ PLACED = {"not_run", "courtyards_overlap", "malformed_courtyard", "pth_inside_co
 # IPC-2221B table 6-1: (up to volts, mm) for inner layers (B1) and for uncoated pads on outer layers (A6).
 SPACING = {"inner": [(100, 0.1), (300, 0.2), (500, 0.25)],
            "outer": [(50, 0.4), (100, 0.5), (300, 0.8), (500, 1.5)]}
+FAB_RULE = r"(?:rule ')?\bfab (limit|spacing at \S+ V)'?"  # KiCad 9 leaves out rule '' for silkscreen near a pad
 REVIEW = """Review this design as an engineer who did not draw it. Read each chip's datasheet and compare it with the \
 pins and nets here: supply range and sequencing, decoupling values, enable, reset and strapping pins, pin functions \
 and footprint pin order, logic levels, regulator feedback values, current and heat, connector pinouts and polarity, \
@@ -108,7 +109,8 @@ def fab_rules(limits, layers, weight, voltages):
             ("hole_to_hole", limits["pad_to_pad_hole"], "A.Hole_Size_X > 0.4mm && B.Hole_Size_X > 0.4mm"),
             ("hole_size", limits["via_drill"]), ("hole_size", limits["npth"], npth),
             ("via_diameter", limits["via"]), ("annular_width", limits["via_annular"], via),
-            ("annular_width", limits["pad_annular"][weight][side], pth), ("silk_clearance", limits["silk_to_pad"]),
+            ("annular_width", limits["pad_annular"][weight][side], pth),
+            ("silk_clearance", limits["silk_to_pad"], "A.Type == 'Pad' || B.Type == 'Pad'"),
             *((kind, limits[key], f"A.Layer == '{layer}'") for layer in ("F.Silkscreen", "B.Silkscreen")
               for kind, key in (("text_height", "text_height"), ("text_thickness", "silk_width")))]
     text = ["(version 1)"]
@@ -129,7 +131,7 @@ def fab_rules(limits, layers, weight, voltages):
 def concerns_fab(violation, items):
     if violation["type"] == "solder_mask_bridge":
         return all("ad " in text and "<no net>" not in text for text in items)
-    return "rule 'fab " in violation["description"] and not any("on Margin" in text for text in items)
+    return re.search(FAB_RULE, violation["description"]) and not any("on Margin" in text for text in items)
 
 
 def tolerated(violation):
@@ -155,7 +157,7 @@ def fab_drc(home, corner, fab, limits, layers, weight, voltages):
         report = kicad_report(("pcb", "drc"), target)
     judged = [v | {"severity": "warning" if tolerated(v) else "error"} for v in report["violations"]]
     kept = [v for v in judged if concerns_fab(v, [item["description"] for item in v["items"]])]
-    return [from_kicad(v | {"description": re.sub(r"rule 'fab (.*?)'", rf"{fab} \1", v["description"])}, corner)
+    return [from_kicad(v | {"description": re.sub(FAB_RULE, rf"{fab} \1", v["description"])}, corner)
             for v in kept] + list(cut_short(judged))
 
 
