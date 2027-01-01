@@ -20,8 +20,8 @@ TOPICS = {"power": "What powers it, and how long must it run away from a socket?
 LOOSE = {"H", "MH", "TP", "FID", "NT"}
 PALETTE = "#1f2933", "#c2410c", "#1d4ed8"
 STYLE = """:root{color-scheme:light}body{font:16px/1.5 system-ui,sans-serif;max-width:1300px;margin:32px auto;
-padding:0 20px;color:#1f2933;background:#fff}h1{font-size:26px}h2{font-size:19px;margin-top:32px}svg{max-width:100%;
-height:auto}li{margin:10px 0}li li{margin:2px 0}small{color:#52606d;display:block}mark{background:#fde68a;padding:0 5px;
+padding:0 20px;color:#1f2933;background:#fff}h1{font-size:26px}h2{font-size:19px;margin-top:32px}div{overflow-x:auto}svg{width:100%;
+min-width:900px}li{margin:10px 0}li li{margin:2px 0}small{color:#52606d;display:block}mark{background:#fde68a;padding:0 5px;
 border-radius:4px}"""
 
 
@@ -240,12 +240,13 @@ def draw(home, plan):
              ("What you told us", [entry(q) for q in asked if q.get("answer") and q.get("by") == USER])]
     size = plan.get("size_mm")
     picture = diagram(plan) if plan.get("boxes") else ""
-    return (f'<!DOCTYPE html><meta charset="utf-8"><title>{say(home.name)}: plan</title><style>{STYLE}</style>'
+    return (f'<!DOCTYPE html><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width"><title>{say(home.name)}: plan</title><style>{STYLE}</style>'
             f"<h1>{say(home.name)}: what it will do</h1><p>{say(plan.get('brief', ''))}"
             + (f" At most {size[0]:g} x {size[1]:g} mm." if size else "") +
             "</p>"
             "<p><small>Solid orange lines carry power and dashed blue lines carry signals. Dashed yellow boxes are our "
-            f"guesses.</small></p>{picture}"
+            f"guesses.</small></p><div>{picture}</div>"
             + "".join(f"<h2>{title}</h2><ul><li>" + "</li><li>".join(items) + "</li></ul>"
                       for title, found in parts if (items := list(found))))
 
