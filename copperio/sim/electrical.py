@@ -58,14 +58,16 @@ def rail_faults(circuit, op):
         message, fix, attempt, refs = f"{net} settles at {volts:.3g} V, planned {low:.3g} to {high:.3g} V", "", None, []
         if maker:
             ref = maker["ref"]
-            refs, supply = [ref], last(op, maker["input"])
-            need = low / (1 - SETTLE) + (maker.get("dropout") or 0)
-            if volts < low and not maker.get("switching") and supply < need:
-                message += f"; {ref} needs {need:.3g} V in and gets {supply:.3g} V"
-                fix = f"Raise {maker['input']} above {need:.3g} V, or use a regulator with less dropout."
-                attempt = {"sources": {spot(circuit, r, n): round(need + 0.1, 2)
+            refs, sign = [ref], -1 if high < 0 else 1
+            made, supply, least = volts * sign, last(op, maker["input"]) * sign, min(abs(low), abs(high))
+            need = least / (1 - SETTLE) + (maker.get("dropout") or 0)
+            if made < least and not maker.get("switching") and supply < need:
+                message += f"; {ref} needs {sign * need:.3g} V in and gets {sign * supply:.3g} V"
+                fix = (f"{'Raise' if sign > 0 else 'Lower'} {maker['input']} {'above' if sign > 0 else 'below'} "
+                       f"{sign * need:.3g} V, or use a regulator with less dropout.")
+                attempt = {"sources": {spot(circuit, r, n): round(sign * (need + 0.1), 2)
                                        for (r, n) in circuit.sources if n == maker["input"]}}
-            elif volts > high or volts > 0.2 * low:
+            elif made > 0.2 * least:
                 fix = f"Check the feedback divider of {ref}."
             else:
                 fix = f"Check that {ref} is enabled and supplied."
