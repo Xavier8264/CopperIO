@@ -96,8 +96,9 @@ def draw_outline(board, spec):
         for x, y, w, h in spec["keepouts"]:
             zone = new_zone(board, [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)])
             zone.SetIsRuleArea(True)
-            for forbid in (zone.SetDoNotAllowCopperPour, zone.SetDoNotAllowTracks, zone.SetDoNotAllowVias,
-                           zone.SetDoNotAllowFootprints):
+            # KiCad 9 and ipc.py call it SetDoNotAllowCopperPour
+            no_fill = getattr(zone, "SetDoNotAllowZoneFills", None) or zone.SetDoNotAllowCopperPour
+            for forbid in (no_fill, zone.SetDoNotAllowTracks, zone.SetDoNotAllowVias, zone.SetDoNotAllowFootprints):
                 forbid(True)
             zone.SetDoNotAllowPads(False)
             zone.SetLayerSet(pcbnew.LSET.AllCuMask(board.GetCopperLayerCount()))
