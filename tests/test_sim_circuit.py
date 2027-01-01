@@ -214,6 +214,21 @@ def test_negative_regulator(board, second, most, found):
     assert codes(electrical.simulate_circuit(path)) == codes(electrical.simulate_power(path)) == found
 
 
+@pytest.mark.parametrize("sign,chip", [(1, "LM7812"), (-1, "LM7912")])
+def test_advice_when_a_rail_misses_its_plan(board, sign, chip):
+    rail = "+12V" if sign > 0 else "-12V"
+    parts = {"J1": part("Conn", "=VIN =GND"), "R1": part("1k", f"={rail} =GND"),
+             "U1": part(chip, f"GND:power_in=GND VI:power_in=VIN VO:power_out={rail} EN:input=EN")}
+    spec = {"sources": {"J1.1": 13 * sign}, "regulators": {"U1": {"dropout": 2, "enable_volts": -50}}}
+    path = board(parts, **spec)
+    fault, = electrical.simulate_circuit(path)["findings"][:1]
+    assert f"needs {14 * sign} V in and gets {13 * sign} V" in fault["message"]
+    assert fault["try"] == {"sources": {"J1.1": 14.1 * sign}}
+    assert "rail_off_plan" not in codes(electrical.simulate_circuit(path, changes=fault["try"]))
+    off = electrical.simulate_circuit(path, changes={"sources": {"J1.1": 15 * sign}, "regulators": {"U1": {"enable_volts": 50}}})
+    assert "Check that U1 is enabled and supplied." in [f["fix"] for f in off["findings"]]
+
+
 def test_one_chip_with_two_outputs(board):
     parts = {"J1": J5V, "U1": part("PMIC", "IN:power_in=+5V SW1=SW1 LDO:power_out=+1V8 GND:power_in=GND"),
              "L1": part("1uH", "=SW1 =+3V3"), "U2": load(), "U3": load("+1V8")}
