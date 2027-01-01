@@ -77,7 +77,7 @@ def rail_faults(circuit, op):
 def regulator_faults(circuit, op):
     for regulator in circuit.regulators:
         ref = regulator["ref"]
-        amps = -flow(op, ref, regulator["output"])
+        amps = -flow(op, ref, regulator["output"]) * np.sign(regulator["volts"] or 1)
         if regulator["max"] and amps > regulator["max"]:
             yield finding("error", "regulator_overload", f"{ref} delivers {amps:.3g} A and is rated {regulator['max']} A",
                           [ref], [regulator["output"]], fix="Use a regulator with a higher rating or move load off it.")
