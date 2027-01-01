@@ -15,7 +15,8 @@ socket sits 1 mm too far in, which `check` now reports as an error. It has not b
 
 | Step | Tools |
 |---|---|
-| Brief and facts, with looked-up sources | `spec` |
+| A plan in plain words, as a block diagram you approve | `plan` |
+| Facts for the checks, with looked-up sources | `spec` |
 | Real parts, live stock and prices, new parts from a datasheet | `search_parts` `search_library` `pinout` `create_part` `bom` |
 | Schematic, placement, routing, silkscreen | `schematic` `place` `route` `improve` `silkscreen` `view` |
 | Checks: KiCad ERC and DRC, factory limits, circuit and layout mistakes, parts | `check` `dismiss` `review` |
@@ -27,6 +28,21 @@ socket sits 1 mm too far in, which `check` now reports as an error. It has not b
 | Approval and history | `status` `approve` `versions` `diff_versions` `restore_version` `undo` `redo` |
 
 Everything is an ordinary KiCad project. Open it in KiCad at any time, change it, and carry on.
+
+## Plan first
+
+You do not need to know circuits. Before anything is drawn, CopperIO shows you a page with a block diagram of what the
+board will do, the questions only you can answer, and every guess it made, marked as one. Then code holds the design to
+what you approved:
+
+- Every box must be in the schematic, and nothing that is not in the plan. Linked boxes must really be connected, at the
+  planned voltage, and the board must fit the planned size.
+- "If you hit the E-stop, the motors lose power but the controller stays on" is simulated on the finished circuit.
+  Behavior that depends on firmware is listed as untested.
+- A departure cannot be dismissed. The design changes, or you are shown what is different and asked again.
+
+It checks that two boxes share a signal, not that every wire between them is there: of 11 wiring mistakes put into a
+170-part motor controller it caught 9, and missed two about one unconnected servo signal among several.
 
 ## How it keeps the assistant honest
 

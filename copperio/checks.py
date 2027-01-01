@@ -7,7 +7,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import boardrules, circuit, sim
+from . import boardrules, circuit, plan, sim
 from .evidence import quoted
 from .kicad import FABS, MAJOR, MM, Project, finding, is_ground, number, origin, outline, run
 from .parts import bom
@@ -18,15 +18,16 @@ PRINT = {"silk_over_copper", "silk_overlap", "silk_edge_clearance", "text_height
 LIBRARY = {"lib_symbol_issues", "lib_footprint_issues", "lib_footprint_mismatch", "footprint_link_issues",
            "lib_symbol_mismatch", "endpoint_off_grid"}
 MISMATCH = {"missing_footprint", "net_conflict"}
-MUST_FIX = {"unconnected_items", "missing_footprint"}
-STAGES = {"schematic": {"erc", "circuit", "parts"}, "placement": {"drc", "fab", "layout"},
+MUST_FIX = {"unconnected_items", "missing_footprint", "plan_missing", "plan_extra", "plan_link", "plan_behavior",
+            "plan_size"}
+STAGES = {"schematic": {"erc", "circuit", "parts", "plan"}, "placement": {"drc", "fab", "layout", "plan"},
           "routing": {"drc", "fab", "layout"},
-          "release": {"erc", "circuit", "parts", "drc", "layout", "fab", "simulation", "review"}}
-ON_BOARD = {"layout", "simulation"}
+          "release": {"erc", "circuit", "parts", "plan", "drc", "layout", "fab", "simulation", "review"}}
+ON_BOARD = {"layout", "simulation", "plan"}
 PLACED = {"not_run", "courtyards_overlap", "malformed_courtyard", "pth_inside_courtyard", "npth_inside_courtyard",
           "invalid_outline", "copper_edge_clearance", "items_not_allowed", "missing_footprint", "duplicate_footprints",
           "extra_footprint", "net_conflict", "fab_size", "fab_layers", "decoupling_far", "crystal_far",
-          "connector_inside", "connector_outside"}
+          "connector_inside", "connector_outside", "plan_size"}
 # IPC-2221B table 6-1: (up to volts, mm) for inner layers (B1) and for uncoated pads on outer layers (A6).
 SPACING = {"inner": [(100, 0.1), (300, 0.2), (500, 0.25)],
            "outer": [(50, 0.4), (100, 0.5), (300, 0.8), (500, 1.5)]}
@@ -34,8 +35,8 @@ REVIEW = """Review this design as an engineer who did not draw it. Read each chi
 pins and nets here: supply range and sequencing, decoupling values, enable, reset and strapping pins, pin functions \
 and footprint pin order, logic levels, regulator feedback values, current and heat, connector pinouts and polarity, \
 how far each edge connector sits from the board edge against its maker's drawing (check's unverified gives ours), \
-and every requirement in the brief. Open the datasheets; do not answer from memory. Each finding needs its proof: the \
-datasheet's URL or file, the page and the exact words. CopperIO looks the words up, and marks a finding unverified \
+and every requirement, answer and behavior in the plan. Open the datasheets; do not answer from memory. Each \
+finding needs its proof: the datasheet's URL or file, the page and the exact words. CopperIO looks the words up, and marks a finding unverified \
 when they are not there. Earlier findings that still stand must be sent again; the rest count as fixed or withdrawn. \
 Then call review again with your findings: \
 [{severity: error|warning|info, message, refs, nets, fix, source, page, quote}], or [] when there are none."""
@@ -237,7 +238,8 @@ def examine(home, fab, only, unsure):
     unsure += circuit.unverified(design, home.spec)
     drawn = {}
     jobs = {"erc": lambda: erc(home), "circuit": lambda: circuit.inspect(design, home, drawn),
-            "parts": lambda: list(supply_chain(home))}
+            "parts": lambda: list(supply_chain(home)),
+            "plan": lambda: list(plan.inspect(home, design, unsure))}
     if home.pcb.exists():
         board = home.load()
         drawn |= {(f.GetReference(), f.GetFPIDAsString()): {p.GetNumber() for p in f.Pads()}
@@ -248,7 +250,8 @@ def examine(home, fab, only, unsure):
                      design, board, home.load(), home.spec.get("edges", {}), unsure),
                  "fab": lambda: [*fab_size(board, limits, layers),
                                  *fab_drc(home, corner, fab, limits, layers, weight, high)],
-                 "simulation": lambda: list(simulation(home, unsure))}
+                 "simulation": lambda: list(simulation(home, unsure)),
+                 "plan": lambda: [*plan.inspect(home, design, unsure), *plan.too_big(home, board)]}
 
     def attempt(name):
         try:
@@ -266,7 +269,7 @@ def examine(home, fab, only, unsure):
         results = {name: attempt(name) if name in ON_BOARD else None for name in wanted}
         results |= {name: job.result() for name, job in background.items()}
     basis = {"erc": "kicad", "drc": "kicad", "fab": limits["source"], "circuit": "netlist", "layout": "geometry",
-             "parts": "supplier", "simulation": "simulation"}
+             "parts": "supplier", "simulation": "simulation", "plan": "plan"}
     recorded = home.spec.get("review", {}).get("findings", []) if not only or "review" in named else []
     found = sorted([{"basis": basis[name]} | f for name in wanted for f in results[name]] + recorded,
                    key=lambda f: RANK[f["severity"]])
@@ -280,9 +283,9 @@ def examine(home, fab, only, unsure):
 
 def check(project: str, fab: str = "", only: list[str] | None = None, limit: int = 8) -> dict:
     """Verify a KiCad project: schematic rules (erc), board rules and match with the schematic (drc), the factory's
-    published limits (fab), circuit mistakes (circuit), layout mistakes (layout), stock (parts) and the recorded AI
-    review (review). simulation adds the circuit, power, copper and heat benches; release always runs it, other checks
-    only when it is named. only picks some of these, or those of a stage: schematic, placement, routing or release. An
+    published limits (fab), circuit mistakes (circuit), layout mistakes (layout), stock (parts), departures
+    from the plan (plan) and the recorded AI review (review). simulation adds the circuit, power, copper and heat
+    benches; release always runs it, other checks only when it is named. only picks some of these, or those of a stage: schematic, placement, routing or release. An
     error means the board will not work or cannot be made; a warning needs a look. limit caps the findings listed per
     code; counts are complete unless cut_short names a kind that KiCad stopped listing. Positions are in mm from the
     outline's top-left corner. basis says what a finding rests on. A check that could not run is reported as not_run,
@@ -306,7 +309,7 @@ def check(project: str, fab: str = "", only: list[str] | None = None, limit: int
 
 def dismiss(project: str, finding_id: str, reason: str = "") -> dict:
     """Accept a finding as intended, with the reason. Without a reason, bring a dismissed finding back.
-    Open connections and parts missing from the board cannot be dismissed."""
+    Open connections, parts missing from the board and departures from the plan cannot be dismissed."""
     if finding_id.split(":")[0] in MUST_FIX:
         raise ValueError("This finding must be fixed; it cannot be dismissed")
     kept = {k: v for k, v in Project(project).spec.get("dismissed", {}).items() if k != finding_id}
@@ -331,7 +334,7 @@ def digest(home):
                           "pins": [f"{n} {p['name']} = {p['net']}" for n, p in part["pins"].items()]}
     nets = {net: [design.describe(node) for node in nodes] for net, nodes in design.nets.items()
             if len(nodes) > 1 and not is_ground(net)}
-    return {"instructions": REVIEW, **{k: about[k] for k in ("brief", "requirements", "assumptions") if k in about},
+    return {"instructions": REVIEW, **{k: about[k] for k in ("plan", "brief", "requirements", "assumptions") if k in about},
             "chips": chips, "nets": nets, "earlier_findings": about.get("review", {}).get("findings", [])}
 
 
