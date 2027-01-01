@@ -9,7 +9,7 @@ import pytest
 from copperio import checks, steps
 from copperio.improve import improve, places
 from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
-from copperio.layout import lift_copper, place
+from copperio.layout import courtyard, lift_copper, place
 from copperio.pairs import offset
 from copperio.placer import _spread
 from copperio.router import Router, route, thermal_vias
@@ -280,3 +280,17 @@ def test_joined_pads_of_a_net_tie_are_reached(tmp_path):
     schematic(project, parts, {"LOAD": ["R1.1", "NT1.1"], "SENSE": ["NT1.2", "R2.1"]}, ["R1.2", "R2.2"])
     place(project, {"size": [20, 15]}, {})
     assert route(project, seconds=20)["open"] == {}
+
+
+def test_keepouts_block_copper_and_parts(tmp_path):
+    project = str(tmp_path / "keepout.kicad_pro")
+    parts = {ref: {"symbol": "Device:R", "value": "1k", "footprint": "0805"} for ref in ("R1", "R2")}
+    schematic(project, parts, {"MID": ["R1.2", "R2.1"]}, ["R1.1", "R2.2"])
+    place(project, {"size": [20, 20], "keepouts": [[0, 0, 20, 12]]}, pours={"MID": ["F.Cu"]}, effort=0.1)
+    board = pcbnew.LoadBoard(str(Project(project).pcb))
+    area, = [z for z in board.Zones() if z.GetIsRuleArea()]
+    pour, = [z for z in board.Zones() if not z.GetIsRuleArea()]
+    edge = point(board, 0, 12).y
+    assert area.GetDoNotAllowTracks() and area.GetDoNotAllowVias() and area.GetDoNotAllowFootprints()
+    assert pour.GetFilledPolysList(pcbnew.F_Cu).BBox().GetTop() >= edge
+    assert all(courtyard(part).GetTop() >= edge for part in board.GetFootprints())
