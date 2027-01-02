@@ -75,4 +75,10 @@ def test_every_emulator(tmp_path, symbol, led, ground, shows_pins):
     make_firmware(str(tmp_path))
     ran = run_firmware(str(tmp_path), 3)
     assert "self-test" in ran["serial"] and "ready" in ran["serial"]
+    if "RP2040" in symbol:
+        (tmp_path / "firmware/src/main.cpp").write_text(
+            '#include <Arduino.h>\n#include <hardware/watchdog.h>\n'
+            'void setup() { Serial1.begin(115200); Serial1.println(watchdog_caused_reboot() ? "came back" : "first start");'
+            ' watchdog_enable(300, false); }\nvoid loop() {}\n')
+        assert run_firmware(str(tmp_path), 1)["serial"].startswith("first start\ncame back\n")
     assert not shows_pins or [line.split()[1] for line in ran["leds"]][:2] == ["on", "off"]
