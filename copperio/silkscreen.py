@@ -1,5 +1,5 @@
 """Printed words, labels and logos."""
-from svgelements import SVG, Path as SvgPath, Shape
+from svgelements import SVG, Arc, Close, CubicBezier, Line, Path as SvgPath, QuadraticBezier, Shape
 
 from .kicad import MM, Project, frame, outline, pcbnew, point
 from .layout import tidy_labels
@@ -7,14 +7,23 @@ from .layout import tidy_labels
 GROUP = "copperio silkscreen"
 
 
+def along(piece):
+    """Spots on one piece of a path: both ends of a straight one, so that corners stay sharp, and many on a curve."""
+    if isinstance(piece, (Line, Close)):
+        return [piece.start, piece.end] if piece.start and piece.end else []
+    if not isinstance(piece, (QuadraticBezier, CubicBezier, Arc)):
+        return []
+    n = max(8, min(400, int(piece.length(error=1e-2) * 2)))
+    return [piece.point(i / n) for i in range(n + 1)]
+
+
 def logo_shape(path, width, corner, mirror):
     """The filled areas of an SVG as one polygon set, width mm across, with its top-left at corner."""
     drawn = []
     for item in SVG.parse(path, reify=True).elements():
         if isinstance(item, Shape) and item.fill is not None and item.fill.value is not None:
-            loops = [SvgPath(part) for part in SvgPath(item).as_subpaths()]
-            drawn.append([[loop.point(i / n) for i in range(n)] for loop in loops
-                          for n in [max(8, min(400, int(loop.length(error=1e-2) * 2)))]])
+            loops = map(SvgPath, SvgPath(item).as_subpaths())
+            drawn.append([[spot for piece in loop for spot in along(piece)] for loop in loops])
     spots = [spot for loops in drawn for loop in loops for spot in loop]
     if not spots:
         raise ValueError(f"{path} has no filled shapes to print; convert strokes and text to paths")
@@ -81,11 +90,12 @@ def silkscreen(project: str, texts: list[dict] | None = None, logo: dict | None 
         inside.Inflate(-int(0.3 * MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 5000)
         art.BooleanIntersection(inside)
         art.Fracture()
-        shape = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_POLY)
-        shape.SetPolyShape(art)
-        shape.SetFilled(True)
-        shape.SetWidth(0)
-        put(shape, logo)
+        for i in range(art.OutlineCount()):  # KiCad saves only the first outline of a shape
+            shape = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_POLY)
+            shape.SetPolyShape(pcbnew.SHAPE_POLY_SET(art.Outline(i)))
+            shape.SetFilled(True)
+            shape.SetWidth(0)
+            put(shape, logo)
     labels = [f for f in board.GetFootprints() if not f.GetAttributes() & pcbnew.FP_BOARD_ONLY]
     if references == "hide":
         for shape in labels:

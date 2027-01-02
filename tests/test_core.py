@@ -156,6 +156,19 @@ def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
     assert not [v for v in kicad_drc(Project(sensor[0]))["violations"] if v["severity"] == "error"]
 
 
+def test_every_piece_of_a_logo_is_still_there_after_saving(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    (tmp_path / "bars.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4">'
+                                       '<path d="M0 0H6V0.2H0Z M0 1H6V1.2H0Z M0 2H6V2.2H0Z"/></svg>')
+    board = home.load()
+    for shape in list(board.GetFootprints()):
+        board.Delete(shape)  # nothing to keep clear of
+    home.save(board)
+    silkscreen(str(home.pro), logo={"svg": str(tmp_path / "bars.svg"), "at": [15, 10], "width": 6})
+    printed = [d.Cast().GetPolyShape() for d in home.load().GetDrawings() if d.GetLayer() == pcbnew.F_SilkS]
+    assert sum(p.Area() for p in printed) / MM ** 2 == pytest.approx(3.6, rel=0.02)
+
+
 def test_copied_parts_that_share_ids_stay_connected(sensor, tmp_path):
     text = Path(sensor[0]).with_suffix(".kicad_pcb").read_text(encoding="utf-8")
     pads = re.findall(r'\(pad .*?\(uuid "([^"]+)"\)', text, re.S)
