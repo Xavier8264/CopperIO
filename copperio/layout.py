@@ -261,7 +261,7 @@ def arrange(board, parts, freedom, spacing, effort, leash=math.inf, seeds=range(
     near = []
     for ref, part in parts.items():
         target, _, pin = part["fields"].get("Near", "").partition(".")
-        if target not in index:
+        if target not in index or target not in parts:  # improve leaves out parts that are not fitted
             continue
         numbers = pins_named(parts[target]["pins"], pin) or [""]
         there = [k for k in np.flatnonzero(pads[:, 0, 0] == index[target])]

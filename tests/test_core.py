@@ -8,8 +8,8 @@ import pytest
 
 from copperio import checks, steps
 from copperio.improve import improve, places
-from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
-from copperio.layout import courtyard, lift_copper, place
+from copperio.kicad import FABS, MM, Project, board_netlist, distance, origin, pcbnew, point, run
+from copperio.layout import arrange, courtyard, lift_copper, place
 from copperio.pairs import offset
 from copperio.placer import _spread
 from copperio.router import Router, route, thermal_vias
@@ -105,6 +105,16 @@ def test_improving_leaves_an_approved_placement_alone(sensor, tmp_path):
     seen = {"contents": steps.contents(home, "placement"), "by": "the user"}
     record(str(home.pro), {"approved": {"placement": seen}})
     assert improve(str(home.pro), minutes=0.4)["moved"] == {} and steps.standing(home, "placement") == "approved"
+
+
+def test_parts_beside_one_that_is_not_fitted_can_be_nudged(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    board = home.load()
+    parts = {ref: {"fields": dict(p["fields"]), "pins": p["pins"]} for ref, p in board_netlist(board).items() if ref != "J2"}
+    parts["R4"]["fields"]["Near"] = "J2.1"  # improve judges the board without J2 when J2 is marked do not populate
+    arrange(board, parts, {"R4": 3}, 0.3, 0.05, 1.0, [1])
+    assert distance(board.FindFootprintByReference("R4").GetPosition(),
+                    home.load().FindFootprintByReference("R4").GetPosition()) <= 1.5
 
 
 def test_crowding_counts_copper_beyond_the_room_and_undoes_cleanly():
