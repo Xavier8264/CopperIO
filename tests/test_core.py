@@ -156,6 +156,13 @@ def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
     assert not [v for v in kicad_drc(Project(sensor[0]))["violations"] if v["severity"] == "error"]
 
 
+def test_printing_again_replaces_what_was_printed(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    for words in ("first", "second"):
+        silkscreen(str(home.pro), [{"text": words, "at": [40, 29]}])
+    assert [d.Cast().GetText() for d in home.load().GetDrawings() if isinstance(d.Cast(), pcbnew.PCB_TEXT)] == ["second"]
+
+
 def test_every_piece_of_a_logo_is_still_there_after_saving(sensor, tmp_path):
     home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
     (tmp_path / "bars.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4">'

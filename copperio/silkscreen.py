@@ -78,6 +78,7 @@ def silkscreen(project: str, texts: list[dict] | None = None, logo: dict | None 
         text.SetTextAngleDegrees(spec.get("rotation", 0))
         text.SetPosition(point(board, *spec["at"]))
         put(text, spec)
+    printed = len(texts or [])
     if logo:
         art = logo_shape(logo["svg"], logo["width"], point(board, *logo["at"]), back(logo))
         mask = pcbnew.B_Mask if back(logo) else pcbnew.F_Mask
@@ -96,6 +97,7 @@ def silkscreen(project: str, texts: list[dict] | None = None, logo: dict | None 
             shape.SetFilled(True)
             shape.SetWidth(0)
             put(shape, logo)
+        printed += art.OutlineCount() > 0
     labels = [f for f in board.GetFootprints() if not f.GetAttributes() & pcbnew.FP_BOARD_ONLY]
     if references == "hide":
         for shape in labels:
@@ -104,7 +106,7 @@ def silkscreen(project: str, texts: list[dict] | None = None, logo: dict | None 
         tidy_labels(board, [f.GetReference() for f in labels])
     home.save(board)
     limits = frame(board)
-    return {"printed": len(list(group.GetItems())),
+    return {"printed": printed,
             "off_the_board": [t["text"] for t in texts or [] if not limits.Contains(point(board, *t["at"]))],
             "labels_hidden": [f.GetReference() for f in labels if not f.Reference().IsVisible()]}
 

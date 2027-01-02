@@ -771,6 +771,9 @@ class PCB_SHAPE(BOARD_ITEM):
     def SetPolyShape(self, poly):
         write_area(self.form, poly.shape)
 
+    def GetPolyShape(self):
+        return SHAPE_POLY_SET(area_of(self.form.polygons))
+
     def SetFilled(self, filled):
         self.proto.shape.attributes.fill.fill_type = base.GFT_FILLED if filled else base.GFT_UNFILLED
 
@@ -1608,9 +1611,12 @@ class BOARD:
             self.session.items(editor_api.DeleteItems(item_ids=gone), answer=editor_api.DeleteItemsResponse)
             self.sent = {key: value for key, value in self.sent.items() if key in now}
         new = [item for key, item in now.items() if key not in self.sent]
+        groups = [item for item in new if isinstance(item, PCB_GROUP)]  # KiCad drops a group whose members it lacks
+        new = [item for item in new if item not in groups]
         changed = [item for key, item in now.items() if key in self.sent
                    and self.sent[key] != item.pack().SerializeToString(deterministic=True)]
         for items, request, answer in ((new, editor_api.CreateItems(), editor_api.CreateItemsResponse),
+                                       (groups, editor_api.CreateItems(), editor_api.CreateItemsResponse),
                                        (changed, editor_api.UpdateItems(), editor_api.UpdateItemsResponse)):
             if items:
                 self.session.items(request, [item.pack() for item in items], answer)
