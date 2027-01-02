@@ -167,3 +167,10 @@ def test_unrouted_net_is_an_error(board):
     board.track("P", 0.5, (5, 20), (30, 20))
     _, result = solve(board)
     assert [f["code"] for f in result["findings"]] == ["current_unrouted"]
+
+
+def test_source_pad_that_no_copper_touches_is_unrouted(board):
+    ends(board)
+    board.track("P", 0.5, (20, 20), (55, 20))
+    _, result = solve(board)
+    assert [f["code"] for f in result["findings"]] == ["current_unrouted"]

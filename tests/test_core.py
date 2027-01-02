@@ -8,8 +8,8 @@ import pytest
 
 from copperio import checks, steps
 from copperio.improve import improve, places
-from copperio.kicad import FABS, MM, Project, origin, pcbnew, point, run
-from copperio.layout import courtyard, lift_copper, place
+from copperio.kicad import FABS, MM, Project, board_netlist, distance, origin, pcbnew, point, run
+from copperio.layout import arrange, courtyard, lift_copper, place
 from copperio.pairs import offset
 from copperio.placer import _spread
 from copperio.router import Router, route, thermal_vias
@@ -107,6 +107,16 @@ def test_improving_leaves_an_approved_placement_alone(sensor, tmp_path):
     assert improve(str(home.pro), minutes=0.4)["moved"] == {} and steps.standing(home, "placement") == "approved"
 
 
+def test_parts_beside_one_that_is_not_fitted_can_be_nudged(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    board = home.load()
+    parts = {ref: {"fields": dict(p["fields"]), "pins": p["pins"]} for ref, p in board_netlist(board).items() if ref != "J2"}
+    parts["R4"]["fields"]["Near"] = "J2.1"  # improve judges the board without J2 when J2 is marked do not populate
+    arrange(board, parts, {"R4": 3}, 0.3, 0.05, 1.0, [1])
+    assert distance(board.FindFootprintByReference("R4").GetPosition(),
+                    home.load().FindFootprintByReference("R4").GetPosition()) <= 1.5
+
+
 def test_crowding_counts_copper_beyond_the_room_and_undoes_cleanly():
     load, room = np.zeros((4, 4)), np.full((4, 4), 1.0)
     assert _spread(load, room, 2.0, 0.0, 0.0, 8.0, 8.0, 16.0) == 0
@@ -144,6 +154,26 @@ def test_logo_and_text_print_clear_of_pads(sensor, tmp_path):
                                                                     "at": [15, 10], "width": 12})
     assert result["printed"] == 2 and result["off_the_board"] == []
     assert not [v for v in kicad_drc(Project(sensor[0]))["violations"] if v["severity"] == "error"]
+
+
+def test_printing_again_replaces_what_was_printed(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    for words in ("first", "second"):
+        silkscreen(str(home.pro), [{"text": words, "at": [40, 29]}])
+    assert [d.Cast().GetText() for d in home.load().GetDrawings() if isinstance(d.Cast(), pcbnew.PCB_TEXT)] == ["second"]
+
+
+def test_every_piece_of_a_logo_is_still_there_after_saving(sensor, tmp_path):
+    home = Project(shutil.copytree(Project(sensor[0]).dir, tmp_path / "copy"))
+    (tmp_path / "bars.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4">'
+                                       '<path d="M0 0H6V0.2H0Z M0 1H6V1.2H0Z M0 2H6V2.2H0Z"/></svg>')
+    board = home.load()
+    for shape in list(board.GetFootprints()):
+        board.Delete(shape)  # nothing to keep clear of
+    home.save(board)
+    silkscreen(str(home.pro), logo={"svg": str(tmp_path / "bars.svg"), "at": [15, 10], "width": 6})
+    printed = [d.Cast().GetPolyShape() for d in home.load().GetDrawings() if d.GetLayer() == pcbnew.F_SilkS]
+    assert sum(p.Area() for p in printed) / MM ** 2 == pytest.approx(3.6, rel=0.02)
 
 
 def test_copied_parts_that_share_ids_stay_connected(sensor, tmp_path):
