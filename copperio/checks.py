@@ -51,9 +51,10 @@ def kicad_report(args, *files):
 
 
 def cut_short(violations):
-    """KiCad lists 199 of most kinds and 499 of a few, so what lies beyond must not pass in silence."""
+    """KiCad lists 199 of most kinds and 499 of a few, so what lies beyond must not pass in silence.
+    Library findings are only notes here (see from_kicad), however many there are."""
     for kind, count in Counter(v["type"] for v in violations).items():
-        if count in (199, 499):
+        if count in (199, 499) and kind not in LIBRARY:
             worst = min((v["severity"] for v in violations if v["type"] == kind), key=RANK.get)
             yield finding(worst, "cut_short", f"KiCad stopped at {count} {kind} violations, so more may be "
                           "hidden", fix="Fix these and check again")

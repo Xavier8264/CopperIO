@@ -137,6 +137,10 @@ def test_a_list_that_kicad_cut_short_says_so(count, severity, listed):
     assert [f["severity"] for f in found] == [severity] * listed
 
 
+def test_many_library_notes_do_not_hide_anything():
+    assert not list(checks.cut_short([{"type": "lib_footprint_issues", "severity": "warning"}] * 199))
+
+
 def test_release_finds_a_track_too_thin_for_its_current(board):
     spec(str(board.dir), {"loads": {"J2.1": 1}})
     layout = board.load()

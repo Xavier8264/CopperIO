@@ -147,7 +147,9 @@ class Net:
         joined, order = keep[a], np.cumsum(keep) - 1
         anchor = next(node for node in contacts[source] if keep[node])
         self.volts = np.full(self.size, np.nan)
-        self.volts[keep] = solve(order[a[joined]], order[b[joined]], conductance[joined], inflow[keep], order[anchor])
+        # A pad that no copper touches is an island of one node, with nothing to solve
+        self.volts[keep] = solve(order[a[joined]], order[b[joined]], conductance[joined], inflow[keep],
+                                 order[anchor]) if joined.any() else 0
         self.volts -= np.nanmean(self.volts[contacts[source]])
         self.drops = {ref: float(np.nanmax(abs(self.volts[nodes]))) for ref, nodes in contacts.items() if keep[nodes].any()}
         self.runs = [run | {"amps": abs(volts * g), "watts": volts ** 2 * g} for a, b, g, run in self.wires
